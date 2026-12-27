@@ -1,0 +1,16 @@
+import 'package:esp32_usb_app/main.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('renders ESP32 USB app with all 4 navigation tabs', (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
+    await tester.pump();
+
+    expect(find.text('ESP32 USB'), findsOneWidget);
+    expect(find.text('Terminal'), findsOneWidget);
+    expect(find.text('Control'), findsOneWidget);
+    expect(find.text('Gráficas'), findsOneWidget);
+    expect(find.text('Flashear'), findsOneWidget);
+  });
+}
