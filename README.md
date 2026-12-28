@@ -29,7 +29,7 @@ App **Android (Flutter)** para conectar, monitorear, controlar, graficar y flash
 - `arduino_firmware/` — Firmware v1.3.0 para Arduino Uno y Nano en PlatformIO (`.hex`, USB + HM-10/JDY-23 opcional en `D10`/`D11`).
 
 ## Instalación rápida (desde Releases)
-1. Descarga e instala `esp32-usb-app.apk` desde **Releases** (v1.3.0).
+1. En **Releases → Assets** (`v1.3.1`), descarga e instala **`esp32-usb-app-arm64.apk`** (recomendado para la mayoría de teléfonos Android modernos) o **`esp32-usb-app-armeabi-v7a.apk`** (teléfonos antiguos de 32 bits).
 2. **ESP32:**
    - **Primera carga (USB OTG):** descarga `firmware_merged.bin` → **Flashear → ESP32 (.bin) → USB OTG (ROM)** en modo **Imagen completa (`0x0`)**.
    - **Siguientes cargas sin cables (BLE OTA):** conecta el ESP32 desde la pestaña **BLE (Sin cables)**, ve a **Flashear → ESP32 (.bin) → BLE OTA**, elige `firmware.bin` *(no `firmware_merged.bin`)* y pulsa **Flashear por BLE OTA**.
