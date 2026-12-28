@@ -37,7 +37,7 @@ class PicoUf2Result {
 ///    usando el selector de carpetas de Android (Storage Access Framework).
 class PicoUf2Flasher {
   static const MethodChannel _channel =
-      MethodChannel('com.wdominic.esp32_usb_app/uf2');
+      MethodChannel('com.wdominic.pocketmcu/uf2');
 
   static Future<PicoBootselDevice?> detectBootselDevice() async {
     try {

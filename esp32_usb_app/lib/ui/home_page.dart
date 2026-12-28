@@ -92,20 +92,29 @@ class _HomePageState extends ConsumerState<HomePage> {
         title: Row(
           children: [
             Container(
-              width: 30,
-              height: 30,
-              alignment: Alignment.center,
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
-                color: lab.accentContainer,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: lab.accent, width: 1),
+                border: Border.all(
+                  color: lab.accent.withValues(alpha: 0.7),
+                  width: 1,
+                ),
               ),
-              child: Icon(Icons.memory, size: 16, color: lab.accent),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Image.asset(
+                  'assets/icon/pocketmcu_logo.png',
+                  width: 32,
+                  height: 32,
+                  fit: BoxFit.cover,
+                ),
+              ),
             ),
             const SizedBox(width: 9),
             const Flexible(
               child: Text(
-                'ESP / Pico / Arduino',
+                'PocketMCU',
                 overflow: TextOverflow.ellipsis,
               ),
             ),

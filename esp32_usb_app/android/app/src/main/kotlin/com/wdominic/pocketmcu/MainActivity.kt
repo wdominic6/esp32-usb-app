@@ -1,4 +1,4 @@
-package com.wdominic.esp32_usb_app
+package com.wdominic.pocketmcu
 
 import android.app.Activity
 import android.content.Context
@@ -13,7 +13,7 @@ import java.io.IOException
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val CHANNEL = "com.wdominic.esp32_usb_app/uf2"
+        private const val CHANNEL = "com.wdominic.pocketmcu/uf2"
         private const val REQ_PICK_UF2_TREE = 4042
         private const val RPI_VID = 0x2E8A
         private const val RP2040_BOOTSEL_PID = 0x0003

@@ -6,12 +6,13 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets(
-      'renders ESP / Pico / Arduino app with all 4 tabs and 3 flasher modes',
+      'renders PocketMCU app with logo, all 4 tabs and 3 flasher modes',
       (tester) async {
     await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
     await tester.pump();
 
-    expect(find.text('ESP / Pico / Arduino'), findsOneWidget);
+    expect(find.text('PocketMCU'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
     expect(find.text('Terminal'), findsOneWidget);
     expect(find.text('Control'), findsOneWidget);
     expect(find.text('Gráficas'), findsOneWidget);

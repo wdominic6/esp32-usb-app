@@ -15,7 +15,7 @@ class Esp32UsbApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
     return MaterialApp(
-      title: 'ESP / Pico / Arduino',
+      title: 'PocketMCU',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
       theme: LabTheme.light(),
