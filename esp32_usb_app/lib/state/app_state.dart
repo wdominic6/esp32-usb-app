@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:usb_serial/usb_serial.dart';
 
 import '../flasher/esp_flasher.dart';
 import '../flasher/esp_rom_loader.dart';
+import '../flasher/pico_uf2_flasher.dart';
+import '../flasher/uf2_parser.dart';
 import '../services/protocol.dart';
 import '../services/serial_service.dart';
 
@@ -35,8 +37,10 @@ class ChartPoint {
 class AppState {
   const AppState({
     this.status = ConnectionStatus.disconnected,
+    this.board = BoardType.esp32,
     this.devices = const [],
     this.connectedDevice,
+    this.bootselDevice,
     this.baudRate = SerialService.defaultBaud,
     this.statusMessage,
     this.firmwareVersion,
@@ -56,8 +60,10 @@ class AppState {
   });
 
   final ConnectionStatus status;
+  final BoardType board;
   final List<UsbDevice> devices;
   final UsbDevice? connectedDevice;
+  final PicoBootselDevice? bootselDevice;
   final int baudRate;
   final String? statusMessage;
   final String? firmwareVersion;
@@ -85,9 +91,12 @@ class AppState {
 
   AppState copyWith({
     ConnectionStatus? status,
+    BoardType? board,
     List<UsbDevice>? devices,
     UsbDevice? connectedDevice,
     bool clearConnectedDevice = false,
+    PicoBootselDevice? bootselDevice,
+    bool clearBootselDevice = false,
     int? baudRate,
     String? statusMessage,
     bool clearStatusMessage = false,
@@ -109,10 +118,14 @@ class AppState {
   }) {
     return AppState(
       status: status ?? this.status,
+      board: board ?? this.board,
       devices: devices ?? this.devices,
       connectedDevice: clearConnectedDevice
           ? null
           : (connectedDevice ?? this.connectedDevice),
+      bootselDevice: clearBootselDevice
+          ? null
+          : (bootselDevice ?? this.bootselDevice),
       baudRate: baudRate ?? this.baudRate,
       statusMessage: clearStatusMessage
           ? null
@@ -167,7 +180,7 @@ class AppController extends Notifier<AppState> {
       state = state.copyWith(
         status: ConnectionStatus.disconnected,
         clearConnectedDevice: true,
-        statusMessage: 'ESP32 desconectado',
+        statusMessage: '${state.board.label} desconectado',
       );
       refreshDevices();
     });
@@ -185,10 +198,20 @@ class AppController extends Notifier<AppState> {
     return const AppState();
   }
 
+  void selectBoard(BoardType board) {
+    state = state.copyWith(board: board);
+  }
+
   Future<void> refreshDevices() async {
     try {
       final list = await _serial.listDevices();
-      state = state.copyWith(devices: list);
+      final bootsel = await PicoUf2Flasher.detectBootselDevice();
+      state = state.copyWith(
+        devices: list,
+        bootselDevice: bootsel,
+        clearBootselDevice: bootsel == null,
+        board: bootsel != null && !state.isConnected ? BoardType.pico : null,
+      );
     } catch (e) {
       state = state.copyWith(statusMessage: 'Error listando USB: $e');
     }
@@ -196,23 +219,29 @@ class AppController extends Notifier<AppState> {
 
   Future<void> connect(UsbDevice device, {int? baud}) async {
     final targetBaud = baud ?? state.baudRate;
+    final detectedBoard = detectBoardType(device);
     state = state.copyWith(
       status: ConnectionStatus.connecting,
+      board: detectedBoard,
       baudRate: targetBaud,
       statusMessage: 'Conectando a ${describeDevice(device)}…',
     );
     try {
-      await _serial.connect(device, baud: targetBaud);
+      await _serial.connect(
+        device,
+        baud: targetBaud,
+        boardOverride: detectedBoard,
+      );
       state = state.copyWith(
         status: ConnectionStatus.connected,
+        board: detectedBoard,
         connectedDevice: device,
         statusMessage: 'Conectado a ${describeDevice(device)}',
       );
       _appendLog(
         LogDirection.sys,
-        'Conectado a ${describeDevice(device)} @ $targetBaud baud.',
+        'Conectado a ${describeDevice(device)} (${detectedBoard.label}) @ $targetBaud baud.',
       );
-      // Pedir saludo inicial sin fallar si la placa corre otro firmware.
       try {
         await _serial.send(Commands.hello());
       } catch (_) {}
@@ -284,8 +313,26 @@ class AppController extends Notifier<AppState> {
 
   Future<void> resetDevice() async {
     if (!state.isConnected || state.isFlashing) return;
-    _appendLog(LogDirection.sys, 'Reiniciando ESP32 (pulso RTS)…');
-    await _serial.resetDevice();
+    final hint = state.board == BoardType.pico ? 'comando JSON reset' : 'pulso RTS';
+    _appendLog(LogDirection.sys, 'Reiniciando ${state.board.label} ($hint)…');
+    await _serial.resetDevice(boardOverride: state.board);
+  }
+
+  Future<void> enterPicoBootsel() async {
+    if (!state.isConnected || state.isFlashing) return;
+    _appendLog(
+      LogDirection.sys,
+      'Enviando Raspberry Pi Pico a modo BOOTSEL…',
+    );
+    await _serial.enterPicoBootsel();
+    state = state.copyWith(
+      status: ConnectionStatus.disconnected,
+      clearConnectedDevice: true,
+      board: BoardType.pico,
+      statusMessage: 'Pico reiniciando en modo BOOTSEL…',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await refreshDevices();
   }
 
   void clearTerminal() => state = state.copyWith(terminal: const []);
@@ -312,7 +359,7 @@ class AppController extends Notifier<AppState> {
       status: ConnectionStatus.flashing,
       flashProgress: 0.0,
       flashStage: 'Iniciando…',
-      flashLogs: ['Iniciando flasheo (${image.length} bytes, ${mode.label})'],
+      flashLogs: ['Iniciando flasheo ESP32 (${image.length} bytes, ${mode.label})'],
       clearFlashError: true,
     );
 
@@ -334,7 +381,7 @@ class AppController extends Notifier<AppState> {
           );
         },
       );
-      _appendLog(LogDirection.sys, 'Firmware flasheado y verificado OK.');
+      _appendLog(LogDirection.sys, 'Firmware ESP32 flasheado y verificado OK.');
     } on EspLoaderException catch (e) {
       state = state.copyWith(
         flashStage: 'Error al flashear',
@@ -351,6 +398,91 @@ class AppController extends Notifier<AppState> {
       _appendLog(LogDirection.err, 'Flasheo falló: $e');
     } finally {
       _serial.rawMode = false;
+      state = state.copyWith(
+        status: _serial.isConnected
+            ? ConnectionStatus.connected
+            : ConnectionStatus.disconnected,
+      );
+    }
+  }
+
+  Future<void> flashPicoUf2({
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    state = state.copyWith(
+      status: ConnectionStatus.flashing,
+      board: BoardType.pico,
+      flashProgress: 0.15,
+      flashStage: 'Validando archivo UF2…',
+      flashLogs: ['Validando $fileName (${bytes.length} bytes)…'],
+      clearFlashError: true,
+    );
+
+    try {
+      final info = Uf2Parser.inspect(bytes);
+      state = state.copyWith(
+        flashProgress: 0.35,
+        flashStage: 'Selecciona la unidad RPI-RP2 o RP2350…',
+        flashLogs: [
+          ...state.flashLogs,
+          'UF2 válido: ${info.targetLabel} (${info.blockCount} bloques).',
+          'Abriendo selector de carpeta de Android para copiar el archivo…',
+        ],
+      );
+
+      final result = await PicoUf2Flasher.writeUf2ToSelectedFolder(
+        fileName: fileName,
+        bytes: bytes,
+      );
+
+      if (result.cancelled) {
+        state = state.copyWith(
+          flashProgress: 0.0,
+          flashStage: 'Cancelado por el usuario',
+          flashLogs: [...state.flashLogs, 'Selección de carpeta cancelada.'],
+        );
+        return;
+      }
+
+      final rebootNote = result.autoRebooted
+          ? 'La Pico recibió la imagen y reinició automáticamente.'
+          : 'Archivo copiado; la Pico reiniciará automáticamente.';
+      state = state.copyWith(
+        flashProgress: 1.0,
+        flashStage: '¡UF2 copiado a la Pico!',
+        flashLogs: [
+          ...state.flashLogs,
+          'Escritos ${result.bytesWritten} bytes en ${result.fileName}.',
+          rebootNote,
+        ],
+      );
+      _appendLog(LogDirection.sys, 'UF2 flasheado en Raspberry Pi Pico OK.');
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await refreshDevices();
+    } on Uf2Exception catch (e) {
+      state = state.copyWith(
+        flashProgress: 0.0,
+        flashStage: 'Archivo UF2 inválido',
+        flashError: e.message,
+        flashLogs: [...state.flashLogs, 'ERROR: ${e.message}'],
+      );
+    } on PlatformException catch (e) {
+      final msg = e.message ?? 'Error al copiar UF2 a la unidad USB.';
+      state = state.copyWith(
+        flashProgress: 0.0,
+        flashStage: 'Error al flashear UF2',
+        flashError: msg,
+        flashLogs: [...state.flashLogs, 'ERROR: $msg'],
+      );
+    } catch (e) {
+      state = state.copyWith(
+        flashProgress: 0.0,
+        flashStage: 'Error al flashear UF2',
+        flashError: '$e',
+        flashLogs: [...state.flashLogs, 'ERROR: $e'],
+      );
+    } finally {
       state = state.copyWith(
         status: _serial.isConnected
             ? ConnectionStatus.connected
@@ -391,7 +523,12 @@ class AppController extends Notifier<AppState> {
           relayCount,
           (i) => i < state.relays.length ? state.relays[i] : false,
         );
+        final inferredBoard = msg.board == 'pico' ||
+                msg.chip.toUpperCase().startsWith('RP2')
+            ? BoardType.pico
+            : state.board;
         state = state.copyWith(
+          board: inferredBoard,
           firmwareVersion: msg.firmware,
           chipName: msg.chip,
           relays: relays,

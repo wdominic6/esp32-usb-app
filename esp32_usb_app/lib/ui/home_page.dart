@@ -26,7 +26,10 @@ class _HomePageState extends ConsumerState<HomePage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (_) => const _DevicePickerSheet(bauds: _bauds),
+      builder: (_) => _DevicePickerSheet(
+        bauds: _bauds,
+        onOpenFlasher: () => setState(() => _tab = 3),
+      ),
     );
   }
 
@@ -38,17 +41,20 @@ class _HomePageState extends ConsumerState<HomePage> {
     final (statusLabel, statusColor) = switch (state.status) {
       ConnectionStatus.disconnected => ('Desconectado', colors.outline),
       ConnectionStatus.connecting => ('Conectando…', colors.tertiary),
-      ConnectionStatus.connected => ('Conectado', Colors.green.shade600),
+      ConnectionStatus.connected => (
+          state.board == BoardType.pico ? 'Pico' : 'ESP32',
+          Colors.green.shade600,
+        ),
       ConnectionStatus.flashing => ('Flasheando…', Colors.orange.shade700),
     };
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ESP32 USB'),
+        title: const Text('ESP32 / Pico USB'),
         actions: [
           if (state.status == ConnectionStatus.connected)
             IconButton(
-              tooltip: 'Reiniciar ESP32',
+              tooltip: 'Reiniciar placa',
               icon: const Icon(Icons.restart_alt),
               onPressed: () =>
                   ref.read(appStateProvider.notifier).resetDevice(),
@@ -72,15 +78,25 @@ class _HomePageState extends ConsumerState<HomePage> {
           if (!state.isConnected)
             MaterialBanner(
               content: Text(
-                state.statusMessage ??
-                    'Conecta el ESP32 con un cable USB OTG y toca "Desconectado" para elegirlo.',
+                state.bootselDevice != null
+                    ? 'Raspberry Pi Pico detectada en modo BOOTSEL (${state.bootselDevice!.chipLabel}). Ve a Flashear para cargar un .uf2.'
+                    : (state.statusMessage ??
+                        'Conecta tu ESP32 o Raspberry Pi Pico por cable USB OTG y toca "Conectar".'),
               ),
-              leading: const Icon(Icons.cable),
+              leading: Icon(
+                state.bootselDevice != null ? Icons.system_update : Icons.cable,
+              ),
               actions: [
-                TextButton(
-                  onPressed: _openDeviceSheet,
-                  child: const Text('Conectar'),
-                ),
+                if (state.bootselDevice != null)
+                  TextButton(
+                    onPressed: () => setState(() => _tab = 3),
+                    child: const Text('Ir a Flashear'),
+                  )
+                else
+                  TextButton(
+                    onPressed: _openDeviceSheet,
+                    child: const Text('Conectar'),
+                  ),
               ],
             ),
           Expanded(
@@ -127,9 +143,13 @@ class _HomePageState extends ConsumerState<HomePage> {
 }
 
 class _DevicePickerSheet extends ConsumerWidget {
-  const _DevicePickerSheet({required this.bauds});
+  const _DevicePickerSheet({
+    required this.bauds,
+    required this.onOpenFlasher,
+  });
 
   final List<int> bauds;
+  final VoidCallback onOpenFlasher;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -186,6 +206,22 @@ class _DevicePickerSheet extends ConsumerWidget {
               ],
             ),
             const Divider(),
+            if (state.bootselDevice != null)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.developer_board, color: Colors.teal),
+                  title: const Text('Pico en modo BOOTSEL'),
+                  subtitle: Text(state.bootselDevice!.chipLabel),
+                  trailing: FilledButton.tonal(
+                    onPressed: () {
+                      notifier.selectBoard(BoardType.pico);
+                      Navigator.pop(context);
+                      onOpenFlasher();
+                    },
+                    child: const Text('Flashear .uf2'),
+                  ),
+                ),
+              ),
             if (state.devices.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
@@ -194,8 +230,8 @@ class _DevicePickerSheet extends ConsumerWidget {
                     Icon(Icons.usb_off, size: 40),
                     SizedBox(height: 8),
                     Text(
-                      'No se detectó ningún dispositivo USB serial.\n'
-                      'Verifica el cable OTG y que tu teléfono tenga USB Host habilitado.',
+                      'No se detectó ningún puerto USB serial.\n'
+                      'Conecta tu ESP32 o Raspberry Pi Pico con cable OTG.',
                       textAlign: TextAlign.center,
                     ),
                   ],
@@ -210,6 +246,7 @@ class _DevicePickerSheet extends ConsumerWidget {
                     final device = state.devices[index];
                     final isCurrent =
                         state.connectedDevice?.deviceId == device.deviceId;
+                    final detected = detectBoardType(device);
                     return ListTile(
                       leading: Icon(
                         isCurrent ? Icons.check_circle : Icons.memory,
@@ -217,7 +254,7 @@ class _DevicePickerSheet extends ConsumerWidget {
                       ),
                       title: Text(describeDevice(device)),
                       subtitle: Text(
-                        device.manufacturerName ?? device.deviceName,
+                        '${detected.label} • ${device.manufacturerName ?? device.deviceName}',
                       ),
                       trailing: isCurrent
                           ? const Text('Activo')

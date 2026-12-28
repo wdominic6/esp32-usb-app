@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../services/serial_service.dart';
 import '../state/app_state.dart';
 
 class ControlPage extends ConsumerWidget {
@@ -13,6 +14,9 @@ class ControlPage extends ConsumerWidget {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final enabled = state.status == ConnectionStatus.connected;
+    final isPico = state.board == BoardType.pico;
+    final ledPinLabel = isPico ? 'GP25 / LED' : 'GPIO2';
+    final relayPins = isPico ? const ['GP14', 'GP15'] : const ['GPIO26', 'GPIO27'];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -24,7 +28,7 @@ class ControlPage extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Estado del ESP32',
+                  'Estado de ${state.board.label}',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
@@ -48,6 +52,12 @@ class ControlPage extends ConsumerWidget {
                       icon: const Icon(Icons.restart_alt),
                       label: const Text('Reiniciar placa'),
                     ),
+                    if (isPico)
+                      OutlinedButton.icon(
+                        onPressed: enabled ? notifier.enterPicoBootsel : null,
+                        icon: const Icon(Icons.usb),
+                        label: const Text('Entrar a BOOTSEL'),
+                      ),
                   ],
                 ),
               ],
@@ -63,7 +73,7 @@ class ControlPage extends ConsumerWidget {
                   state.ledOn ? Icons.lightbulb : Icons.lightbulb_outline,
                   color: state.ledOn ? Colors.amber.shade700 : null,
                 ),
-                title: const Text('LED integrado (GPIO2)'),
+                title: Text('LED integrado ($ledPinLabel)'),
                 subtitle: const Text('Envía {"cmd":"led","value":0|1}'),
                 value: state.ledOn,
                 onChanged: enabled ? notifier.toggleLed : null,
@@ -72,7 +82,9 @@ class ControlPage extends ConsumerWidget {
               for (var i = 0; i < state.relays.length; i++) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.power_settings_new),
-                  title: Text('Relé ${i + 1} (GPIO${i == 0 ? 26 : 27})'),
+                  title: Text(
+                    'Relé ${i + 1} (${i < relayPins.length ? relayPins[i] : 'CH${i + 1}'})',
+                  ),
                   subtitle: Text('Envía {"cmd":"relay","ch":${i + 1},"value":0|1}'),
                   value: state.relays[i],
                   onChanged: enabled

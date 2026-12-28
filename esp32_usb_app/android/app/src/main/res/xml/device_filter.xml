@@ -10,4 +10,6 @@
     <usb-device vendor-id="1659" />
     <!-- Espressif USB nativo (0x303A) -->
     <usb-device vendor-id="12346" />
+    <!-- Raspberry Pi Pico / Pico W / Pico 2 (0x2E8A) -->
+    <usb-device vendor-id="11914" />
 </resources>

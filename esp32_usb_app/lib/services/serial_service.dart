@@ -7,14 +7,37 @@ import 'package:usb_serial/usb_serial.dart';
 import 'protocol.dart';
 import 'serial_transport.dart';
 
-/// VID conocidos de los puentes USB-UART que usan las placas ESP32.
+enum BoardType {
+  esp32('ESP32'),
+  pico('Raspberry Pi Pico');
+
+  const BoardType(this.label);
+  final String label;
+}
+
+/// VID de Raspberry Pi (RP2040 / RP2350).
+const int raspberryPiVid = 0x2E8A;
+
+/// VID conocidos de los puentes USB-UART y placas soportadas.
 const Map<int, String> knownBridges = {
-  0x10C4: 'Silicon Labs CP210x',
-  0x1A86: 'WCH CH340/CH9102',
-  0x0403: 'FTDI',
+  0x10C4: 'Silicon Labs CP210x (ESP32)',
+  0x1A86: 'WCH CH340/CH9102 (ESP32)',
+  0x0403: 'FTDI (ESP32)',
   0x067B: 'Prolific PL2303',
   0x303A: 'Espressif (USB nativo)',
+  0x2E8A: 'Raspberry Pi Pico (USB CDC)',
 };
+
+/// Detecta si el dispositivo USB corresponde a Raspberry Pi Pico o a un ESP32.
+BoardType detectBoardType(UsbDevice device) {
+  if (device.vid == raspberryPiVid) return BoardType.pico;
+  final name = '${device.productName ?? ''} ${device.manufacturerName ?? ''}'
+      .toLowerCase();
+  if (name.contains('pico') || name.contains('rp2040') || name.contains('rp2350')) {
+    return BoardType.pico;
+  }
+  return BoardType.esp32;
+}
 
 String describeDevice(UsbDevice d) {
   final bridge = knownBridges[d.vid];
@@ -54,7 +77,7 @@ class UsbSerialTransport implements SerialTransport {
 
 /// Dueño de la conexión USB. Expone:
 /// - [lines]: líneas de texto ya separadas (Terminal, Control, Gráficas).
-/// - [transport]: acceso a bytes crudos + DTR/RTS (Flasheador).
+/// - [transport]: acceso a bytes crudos + DTR/RTS (Flasheador ESP32).
 ///
 /// Mientras [rawMode] está activo (durante el flasheo) no se emiten líneas,
 /// para que los paquetes binarios del bootloader no ensucien la Terminal.
@@ -77,6 +100,7 @@ class SerialService {
 
   UsbPort? _port;
   UsbDevice? _device;
+  BoardType _board = BoardType.esp32;
   StreamSubscription<Uint8List>? _inputSub;
   StreamSubscription<UsbEvent>? _usbEventsSub;
   final LineSplitter _splitter = LineSplitter();
@@ -92,6 +116,7 @@ class SerialService {
   Stream<UsbDevice?> get attached => _attachedController.stream;
   bool get isConnected => _port != null;
   UsbDevice? get device => _device;
+  BoardType get board => _board;
 
   SerialTransport? get transport =>
       _port == null ? null : UsbSerialTransport(_port!, _rawController.stream);
@@ -105,9 +130,16 @@ class SerialService {
   Future<List<UsbDevice>> listDevices() => UsbSerial.listDevices();
 
   /// Abre el puerto. Lanza [StateError] si no se pudo (p. ej. permiso denegado).
-  Future<void> connect(UsbDevice device, {int baud = defaultBaud}) async {
+  Future<void> connect(
+    UsbDevice device, {
+    int baud = defaultBaud,
+    BoardType? boardOverride,
+  }) async {
     await disconnect();
-    final port = await device.create();
+    final board = boardOverride ?? detectBoardType(device);
+    final port = board == BoardType.pico
+        ? (await device.create(UsbSerial.CDC) ?? await device.create())
+        : await device.create();
     if (port == null) {
       throw StateError('No hay driver para este dispositivo USB.');
     }
@@ -116,17 +148,28 @@ class SerialService {
       throw StateError(
           'No se pudo abrir el puerto (¿aceptaste el permiso USB?).');
     }
-    // DTR y RTS en reposo: el ESP32 corre normalmente (sin reset, IO0 alto).
-    await port.setDTR(false);
-    await port.setRTS(false);
+
     await port.setPortParameters(
       baud,
       UsbPort.DATABITS_8,
       UsbPort.STOPBITS_1,
       UsbPort.PARITY_NONE,
     );
+
+    if (board == BoardType.pico) {
+      // TinyUSB CDC en RP2040/RP2350 y MicroPython requieren DTR=true para
+      // considerar que hay un terminal abierto y comenzar a emitir datos.
+      await port.setDTR(true);
+      await port.setRTS(false);
+    } else {
+      // ESP32: DTR y RTS en reposo para evitar reset o modo bootloader accidental.
+      await port.setDTR(false);
+      await port.setRTS(false);
+    }
+
     _port = port;
     _device = device;
+    _board = board;
     _splitter.reset();
     _inputSub = port.inputStream?.listen(_onData);
   }
@@ -151,14 +194,44 @@ class SerialService {
     await port.write(bytes);
   }
 
-  /// Reinicia el ESP32 en modo normal usando RTS (EN) con IO0 alto.
-  Future<void> resetDevice() async {
+  /// Reinicia la placa: pulso RTS en ESP32 o comando JSON `reset` en Pico.
+  Future<void> resetDevice({BoardType? boardOverride}) async {
     final port = _port;
     if (port == null) return;
+    final target = boardOverride ?? _board;
+    if (target == BoardType.pico) {
+      await send(Commands.reset());
+      return;
+    }
     await port.setDTR(false);
     await port.setRTS(true);
     await Future<void>.delayed(const Duration(milliseconds: 120));
     await port.setRTS(false);
+  }
+
+  /// Intenta poner una Raspberry Pi Pico conectada en modo BOOTSEL:
+  /// 1) Envía el comando JSON `{"cmd":"bootsel"}` (soportado por nuestro firmware).
+  /// 2) Aplica el toque estándar de 1200 baud de Pico SDK / Arduino-Pico.
+  Future<void> enterPicoBootsel() async {
+    final port = _port;
+    if (port == null) return;
+    try {
+      await send(Commands.bootsel());
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    } catch (_) {}
+    try {
+      await port.setPortParameters(
+        1200,
+        UsbPort.DATABITS_8,
+        UsbPort.STOPBITS_1,
+        UsbPort.PARITY_NONE,
+      );
+      await port.setDTR(false);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    } catch (_) {
+      // Si el comando JSON ya la reinició en BOOTSEL, el puerto ya se cerró.
+    }
+    await disconnect();
   }
 
   Future<void> setBaud(int baud) async {

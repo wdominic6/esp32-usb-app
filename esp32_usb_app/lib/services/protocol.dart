@@ -33,6 +33,7 @@ sealed class DeviceMessage {
                 decoded['chip']?.toString() ?? '?',
                 (decoded['relays'] as num?)?.toInt() ?? 0,
                 line,
+                board: decoded['board']?.toString(),
               );
           }
         }
@@ -47,7 +48,7 @@ sealed class DeviceMessage {
 class DataSample extends DeviceMessage {
   const DataSample(this.timeMs, this.values, String raw) : super(raw);
 
-  /// Marca de tiempo del ESP32 (`millis()`), si viene en el mensaje.
+  /// Marca de tiempo del dispositivo (`millis()`), si viene en el mensaje.
   final int? timeMs;
 
   /// Todas las variables numéricas del mensaje excepto `type` y `t`.
@@ -79,18 +80,24 @@ class DeviceError extends DeviceMessage {
 }
 
 class Hello extends DeviceMessage {
-  const Hello(this.firmware, this.chip, this.relayCount, String raw)
-      : super(raw);
+  const Hello(
+    this.firmware,
+    this.chip,
+    this.relayCount,
+    String raw, {
+    this.board,
+  }) : super(raw);
   final String firmware;
   final String chip;
   final int relayCount;
+  final String? board;
 }
 
 class LogLine extends DeviceMessage {
   const LogLine(super.raw);
 }
 
-/// Comandos que la app envía al ESP32.
+/// Comandos que la app envía al dispositivo (ESP32 o Raspberry Pi Pico).
 class Commands {
   static String _line(Map<String, Object> json) => '${jsonEncode(json)}\n';
 
@@ -102,6 +109,8 @@ class Commands {
   static String rate(int ms) => _line({'cmd': 'rate', 'ms': ms});
   static String stream(bool on) =>
       _line({'cmd': 'stream', 'value': on ? 1 : 0});
+  static String reset() => _line({'cmd': 'reset'});
+  static String bootsel() => _line({'cmd': 'bootsel'});
 }
 
 /// Divide un flujo de bytes en líneas de texto (separadas por `\n`).

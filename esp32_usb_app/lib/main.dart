@@ -14,7 +14,7 @@ class Esp32UsbApp extends StatelessWidget {
   Widget build(BuildContext context) {
     const seed = Color(0xFF00796B);
     return MaterialApp(
-      title: 'ESP32 USB',
+      title: 'ESP32 / Pico USB',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
       theme: ThemeData(

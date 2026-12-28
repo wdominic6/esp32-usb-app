@@ -30,10 +30,11 @@ void main() {
       expect((err as DeviceError).message, 'bad_cmd');
 
       final hello = DeviceMessage.parse(
-        '{"type":"hello","fw":"1.0.0","chip":"ESP32","relays":2}',
+        '{"type":"hello","fw":"1.1.0","chip":"RP2040","board":"pico","relays":2}',
       );
       expect(hello, isA<Hello>());
-      expect((hello as Hello).firmware, '1.0.0');
+      expect((hello as Hello).firmware, '1.1.0');
+      expect(hello.board, 'pico');
       expect(hello.relayCount, 2);
 
       final log = DeviceMessage.parse('ESP32 listo (texto plano)');
@@ -50,6 +51,8 @@ void main() {
       expect(Commands.relay(2, true), '{"cmd":"relay","ch":2,"value":1}\n');
       expect(Commands.rate(500), '{"cmd":"rate","ms":500}\n');
       expect(Commands.stream(false), '{"cmd":"stream","value":0}\n');
+      expect(Commands.reset(), '{"cmd":"reset"}\n');
+      expect(Commands.bootsel(), '{"cmd":"bootsel"}\n');
     });
   });
 

@@ -4,6 +4,7 @@
 # PlatformIO
 esp32_firmware/.pio/
 esp32_firmware/firmware_merged.bin
+pico_firmware/.pio/
 
 # Flutter / Android build outputs
 esp32_usb_app/build/

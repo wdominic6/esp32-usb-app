@@ -1,5 +1,174 @@
 package com.wdominic.esp32_usb_app
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.hardware.usb.UsbManager
+import android.net.Uri
+import android.provider.DocumentsContract
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.IOException
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    companion object {
+        private const val CHANNEL = "com.wdominic.esp32_usb_app/uf2"
+        private const val REQ_PICK_UF2_TREE = 4042
+        private const val RPI_VID = 0x2E8A
+        private const val RP2040_BOOTSEL_PID = 0x0003
+        private const val RP2350_BOOTSEL_PID = 0x000F
+    }
+
+    private var pendingResult: MethodChannel.Result? = null
+    private var pendingFileName: String? = null
+    private var pendingBytes: ByteArray? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "detectBootsel" -> result.success(detectBootselDevice())
+                    "writeUf2ToTree" -> {
+                        val fileName = call.argument<String>("fileName") ?: "firmware.uf2"
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.error("INVALID_ARGS", "Archivo UF2 vacío.", null)
+                            return@setMethodCallHandler
+                        }
+                        if (pendingResult != null) {
+                            result.error("BUSY", "Ya hay un selector de carpeta abierto.", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingResult = result
+                        pendingFileName = fileName
+                        pendingBytes = bytes
+
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_UF2_TREE)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun detectBootselDevice(): Map<String, Any?>? {
+        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return null
+        for (device in usbManager.deviceList.values) {
+            if (device.vendorId == RPI_VID &&
+                (device.productId == RP2040_BOOTSEL_PID || device.productId == RP2350_BOOTSEL_PID)
+            ) {
+                val chipLabel = when (device.productId) {
+                    RP2040_BOOTSEL_PID -> "RP2040 (Pico / Pico W) — unidad RPI-RP2"
+                    RP2350_BOOTSEL_PID -> "RP2350 (Pico 2 / 2 W) — unidad RP2350"
+                    else -> "Raspberry Pi Pico BOOTSEL"
+                }
+                return mapOf(
+                    "chipLabel" to chipLabel,
+                    "vid" to device.vendorId,
+                    "pid" to device.productId,
+                    "productName" to device.productName
+                )
+            }
+        }
+        return null
+    }
+
+    @Deprecated("Handled for FlutterActivity compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_UF2_TREE) return
+
+        val result = pendingResult
+        val fileName = pendingFileName ?: "firmware.uf2"
+        val bytes = pendingBytes
+        pendingResult = null
+        pendingFileName = null
+        pendingBytes = null
+
+        if (result == null) return
+        val treeUri: Uri? = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (treeUri == null || bytes == null) {
+            result.success(mapOf("cancelled" to true, "bytesWritten" to 0, "fileName" to fileName))
+            return
+        }
+
+        Thread {
+            writeUf2OnBackground(treeUri, fileName, bytes, result)
+        }.start()
+    }
+
+    private fun writeUf2OnBackground(
+        treeUri: Uri,
+        fileName: String,
+        bytes: ByteArray,
+        result: MethodChannel.Result
+    ) {
+        try {
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+            val safeName = if (fileName.lowercase().endsWith(".uf2")) fileName else "$fileName.uf2"
+
+            val createdUri = DocumentsContract.createDocument(
+                contentResolver,
+                parentUri,
+                "application/octet-stream",
+                safeName
+            ) ?: throw IOException(
+                "No se pudo crear el archivo en la carpeta seleccionada. " +
+                    "Asegúrate de seleccionar la unidad RPI-RP2 o RP2350."
+            )
+
+            var written = 0
+            var autoRebooted = false
+            val stream = contentResolver.openOutputStream(createdUri, "w")
+                ?: throw IOException("No se pudo abrir el flujo de escritura.")
+
+            try {
+                val chunkSize = 16 * 1024
+                while (written < bytes.size) {
+                    val count = minOf(chunkSize, bytes.size - written)
+                    stream.write(bytes, written, count)
+                    written += count
+                }
+                try {
+                    stream.flush()
+                } catch (_: IOException) {
+                    // La Pico desmonta RPI-RP2 en cuanto recibe el último bloque UF2.
+                    autoRebooted = true
+                }
+            } finally {
+                try {
+                    stream.close()
+                } catch (_: IOException) {
+                    if (written == bytes.size) {
+                        autoRebooted = true
+                    }
+                }
+            }
+
+            runOnUiThread {
+                result.success(
+                    mapOf(
+                        "cancelled" to false,
+                        "bytesWritten" to written,
+                        "fileName" to safeName,
+                        "autoRebooted" to autoRebooted
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                result.error("UF2_WRITE_FAILED", e.message ?: "Error escribiendo UF2", null)
+            }
+        }
+    }
+}
