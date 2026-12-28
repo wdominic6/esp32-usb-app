@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../services/serial_service.dart';
 import '../state/app_state.dart';
@@ -26,6 +26,14 @@ class ControlPage extends ConsumerWidget {
       BoardType.arduino => const ['D7', 'D8'],
     };
 
+    final transportLabel = switch (state.transport) {
+      ConnectionTransport.usb => 'USB OTG (${state.baudRate} baud)',
+      ConnectionTransport.ble =>
+        'BLE · ${state.bleProfile?.label ?? "UART"} · MTU ${state.bleMtu}'
+            '${state.bleHasOta ? " · OTA lista" : ""}',
+      ConnectionTransport.none => 'Sin conexión',
+    };
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -40,6 +48,8 @@ class ControlPage extends ConsumerWidget {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
+                Text('Transporte: $transportLabel'),
+                const SizedBox(height: 4),
                 Text(
                   'Chip: ${state.chipName ?? '—'}   •   Firmware: ${state.firmwareVersion ?? '—'}',
                 ),

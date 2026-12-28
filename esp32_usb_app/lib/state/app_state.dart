@@ -3,17 +3,23 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:universal_ble/universal_ble.dart' show BleDevice;
 import 'package:usb_serial/usb_serial.dart';
 
+import '../flasher/ble_ota_flasher.dart';
 import '../flasher/esp_flasher.dart';
 import '../flasher/esp_rom_loader.dart';
 import '../flasher/pico_uf2_flasher.dart';
 import '../flasher/stk500_flasher.dart';
 import '../flasher/uf2_parser.dart';
+import '../services/ble_service.dart';
+import '../services/ble_uuids.dart';
 import '../services/protocol.dart';
 import '../services/serial_service.dart';
 
 enum ConnectionStatus { disconnected, connecting, connected, flashing }
+
+enum ConnectionTransport { none, usb, ble }
 
 enum LogDirection { rx, tx, sys, err }
 
@@ -38,10 +44,17 @@ class ChartPoint {
 class AppState {
   const AppState({
     this.status = ConnectionStatus.disconnected,
+    this.transport = ConnectionTransport.none,
     this.board = BoardType.esp32,
     this.devices = const [],
     this.connectedDevice,
     this.bootselDevice,
+    this.bleDevices = const [],
+    this.connectedBleDevice,
+    this.isScanningBle = false,
+    this.bleProfile,
+    this.bleHasOta = false,
+    this.bleMtu = 23,
     this.baudRate = SerialService.defaultBaud,
     this.statusMessage,
     this.firmwareVersion,
@@ -61,11 +74,23 @@ class AppState {
   });
 
   final ConnectionStatus status;
+  final ConnectionTransport transport;
   final BoardType board;
+
+  // USB OTG
   final List<UsbDevice> devices;
   final UsbDevice? connectedDevice;
   final PicoBootselDevice? bootselDevice;
   final int baudRate;
+
+  // BLE
+  final List<BleDevice> bleDevices;
+  final BleDevice? connectedBleDevice;
+  final bool isScanningBle;
+  final BleUartProfile? bleProfile;
+  final bool bleHasOta;
+  final int bleMtu;
+
   final String? statusMessage;
   final String? firmwareVersion;
   final String? chipName;
@@ -89,15 +114,26 @@ class AppState {
       status == ConnectionStatus.connected ||
       status == ConnectionStatus.flashing;
   bool get isFlashing => status == ConnectionStatus.flashing;
+  bool get isBleConnected => isConnected && transport == ConnectionTransport.ble;
+  bool get isUsbConnected => isConnected && transport == ConnectionTransport.usb;
 
   AppState copyWith({
     ConnectionStatus? status,
+    ConnectionTransport? transport,
     BoardType? board,
     List<UsbDevice>? devices,
     UsbDevice? connectedDevice,
     bool clearConnectedDevice = false,
     PicoBootselDevice? bootselDevice,
     bool clearBootselDevice = false,
+    List<BleDevice>? bleDevices,
+    BleDevice? connectedBleDevice,
+    bool clearConnectedBleDevice = false,
+    bool? isScanningBle,
+    BleUartProfile? bleProfile,
+    bool clearBleProfile = false,
+    bool? bleHasOta,
+    int? bleMtu,
     int? baudRate,
     String? statusMessage,
     bool clearStatusMessage = false,
@@ -119,6 +155,7 @@ class AppState {
   }) {
     return AppState(
       status: status ?? this.status,
+      transport: transport ?? this.transport,
       board: board ?? this.board,
       devices: devices ?? this.devices,
       connectedDevice: clearConnectedDevice
@@ -127,6 +164,15 @@ class AppState {
       bootselDevice: clearBootselDevice
           ? null
           : (bootselDevice ?? this.bootselDevice),
+      bleDevices: bleDevices ?? this.bleDevices,
+      connectedBleDevice: clearConnectedBleDevice
+          ? null
+          : (connectedBleDevice ?? this.connectedBleDevice),
+      isScanningBle: isScanningBle ?? this.isScanningBle,
+      bleProfile:
+          clearBleProfile ? null : (bleProfile ?? this.bleProfile),
+      bleHasOta: bleHasOta ?? this.bleHasOta,
+      bleMtu: bleMtu ?? this.bleMtu,
       baudRate: baudRate ?? this.baudRate,
       statusMessage: clearStatusMessage
           ? null
@@ -144,14 +190,19 @@ class AppState {
       flashProgress: flashProgress ?? this.flashProgress,
       flashStage: flashStage ?? this.flashStage,
       flashLogs: flashLogs ?? this.flashLogs,
-      flashError:
-          clearFlashError ? null : (flashError ?? this.flashError),
+      flashError: clearFlashError ? null : (flashError ?? this.flashError),
     );
   }
 }
 
 final serialServiceProvider = Provider<SerialService>((ref) {
   final service = SerialService();
+  ref.onDispose(() => service.dispose());
+  return service;
+});
+
+final bleServiceProvider = Provider<BleService>((ref) {
+  final service = BleService();
   ref.onDispose(() => service.dispose());
   return service;
 });
@@ -163,40 +214,75 @@ class AppController extends Notifier<AppState> {
   static const int _maxTerminalEntries = 500;
   static const int _maxChartPoints = 300;
 
-  StreamSubscription<String>? _lineSub;
-  StreamSubscription<void>? _detachSub;
-  StreamSubscription<UsbDevice?>? _attachSub;
+  StreamSubscription<String>? _usbLineSub;
+  StreamSubscription<void>? _usbDetachSub;
+  StreamSubscription<UsbDevice?>? _usbAttachSub;
+
+  StreamSubscription<String>? _bleLineSub;
+  StreamSubscription<void>? _bleDetachSub;
+  StreamSubscription<List<BleDevice>>? _bleDevicesSub;
+  StreamSubscription<bool>? _bleScanSub;
 
   SerialService get _serial => ref.read(serialServiceProvider);
+  BleService get _ble => ref.read(bleServiceProvider);
 
   @override
   AppState build() {
-    _lineSub?.cancel();
-    _detachSub?.cancel();
-    _attachSub?.cancel();
+    _cancelSubscriptions();
 
-    _lineSub = _serial.lines.listen(_onLine);
-    _detachSub = _serial.detached.listen((_) {
-      _appendLog(LogDirection.err, 'Cable USB desconectado.');
-      state = state.copyWith(
-        status: ConnectionStatus.disconnected,
-        clearConnectedDevice: true,
-        statusMessage: '${state.board.label} desconectado',
-      );
+    _usbLineSub = _serial.lines.listen(_onLine);
+    _usbDetachSub = _serial.detached.listen((_) {
+      if (state.transport == ConnectionTransport.usb) {
+        _appendLog(LogDirection.err, 'Cable USB desconectado.');
+        state = state.copyWith(
+          status: ConnectionStatus.disconnected,
+          transport: ConnectionTransport.none,
+          clearConnectedDevice: true,
+          statusMessage: '${state.board.label} desconectado',
+        );
+      }
       refreshDevices();
     });
-    _attachSub = _serial.attached.listen((_) {
+    _usbAttachSub = _serial.attached.listen((_) {
       refreshDevices();
     });
 
-    ref.onDispose(() {
-      _lineSub?.cancel();
-      _detachSub?.cancel();
-      _attachSub?.cancel();
+    _bleLineSub = _ble.lines.listen(_onLine);
+    _bleDetachSub = _ble.detached.listen((_) {
+      if (state.transport == ConnectionTransport.ble) {
+        _appendLog(LogDirection.err, 'Conexión BLE cerrada.');
+        state = state.copyWith(
+          status: ConnectionStatus.disconnected,
+          transport: ConnectionTransport.none,
+          clearConnectedBleDevice: true,
+          clearBleProfile: true,
+          bleHasOta: false,
+          bleMtu: 23,
+          statusMessage: 'Dispositivo BLE desconectado',
+        );
+      }
     });
+    _bleDevicesSub = _ble.devicesStream.listen((list) {
+      state = state.copyWith(bleDevices: list);
+    });
+    _bleScanSub = _ble.scanningStream.listen((scanning) {
+      state = state.copyWith(isScanningBle: scanning);
+    });
+
+    ref.onDispose(_cancelSubscriptions);
 
     Future.microtask(refreshDevices);
     return const AppState();
+  }
+
+  void _cancelSubscriptions() {
+    _usbLineSub?.cancel();
+    _usbDetachSub?.cancel();
+    _usbAttachSub?.cancel();
+    _bleLineSub?.cancel();
+    _bleDetachSub?.cancel();
+    _bleDevicesSub?.cancel();
+    _bleScanSub?.cancel();
   }
 
   void selectBoard(BoardType board) {
@@ -218,6 +304,17 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  Future<void> startBleScan() async {
+    try {
+      await _ble.startScan();
+    } catch (e) {
+      state = state.copyWith(statusMessage: 'BLE: $e');
+      _appendLog(LogDirection.err, 'Error escaneando BLE: $e');
+    }
+  }
+
+  Future<void> stopBleScan() => _ble.stopScan();
+
   Future<void> connect(
     UsbDevice device, {
     int? baud,
@@ -229,9 +326,10 @@ class AppController extends Notifier<AppState> {
       status: ConnectionStatus.connecting,
       board: detectedBoard,
       baudRate: targetBaud,
-      statusMessage: 'Conectando a ${describeDevice(device)}…',
+      statusMessage: 'Conectando por USB a ${describeDevice(device)}…',
     );
     try {
+      await _ble.disconnect();
       await _serial.connect(
         device,
         baud: targetBaud,
@@ -239,13 +337,18 @@ class AppController extends Notifier<AppState> {
       );
       state = state.copyWith(
         status: ConnectionStatus.connected,
+        transport: ConnectionTransport.usb,
         board: detectedBoard,
         connectedDevice: device,
-        statusMessage: 'Conectado a ${describeDevice(device)}',
+        clearConnectedBleDevice: true,
+        clearBleProfile: true,
+        bleHasOta: false,
+        bleMtu: 23,
+        statusMessage: 'Conectado por USB a ${describeDevice(device)}',
       );
       _appendLog(
         LogDirection.sys,
-        'Conectado a ${describeDevice(device)} (${detectedBoard.label}) @ $targetBaud baud.',
+        'Conectado por USB a ${describeDevice(device)} (${detectedBoard.label}) @ $targetBaud baud.',
       );
       try {
         await _serial.send(Commands.hello());
@@ -263,6 +366,7 @@ class AppController extends Notifier<AppState> {
     } catch (e) {
       state = state.copyWith(
         status: ConnectionStatus.disconnected,
+        transport: ConnectionTransport.none,
         clearConnectedDevice: true,
         statusMessage: '$e',
       );
@@ -270,11 +374,62 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  Future<void> connectBle(
+    BleDevice device, {
+    BoardType? boardOverride,
+  }) async {
+    final label = device.name ?? device.rawName ?? device.deviceId;
+    state = state.copyWith(
+      status: ConnectionStatus.connecting,
+      statusMessage: 'Conectando por BLE a $label…',
+    );
+    try {
+      await _serial.disconnect();
+      final info = await _ble.connect(device);
+      final targetBoard = boardOverride ?? info.inferredBoard;
+      state = state.copyWith(
+        status: ConnectionStatus.connected,
+        transport: ConnectionTransport.ble,
+        board: targetBoard,
+        connectedBleDevice: device,
+        clearConnectedDevice: true,
+        bleProfile: info.profile,
+        bleHasOta: info.hasOtaService,
+        bleMtu: info.mtu,
+        statusMessage: 'Conectado por BLE a $label',
+      );
+      _appendLog(
+        LogDirection.sys,
+        'Conectado por BLE a $label (${info.profile.label}, MTU ${info.mtu}${info.hasOtaService ? ", OTA lista" : ""}).',
+      );
+      try {
+        await _ble.send(Commands.hello());
+      } catch (_) {}
+    } catch (e) {
+      state = state.copyWith(
+        status: ConnectionStatus.disconnected,
+        transport: ConnectionTransport.none,
+        clearConnectedBleDevice: true,
+        clearBleProfile: true,
+        bleHasOta: false,
+        bleMtu: 23,
+        statusMessage: 'BLE: $e',
+      );
+      _appendLog(LogDirection.err, 'Error BLE: $e');
+    }
+  }
+
   Future<void> disconnect() async {
     await _serial.disconnect();
+    await _ble.disconnect();
     state = state.copyWith(
       status: ConnectionStatus.disconnected,
+      transport: ConnectionTransport.none,
       clearConnectedDevice: true,
+      clearConnectedBleDevice: true,
+      clearBleProfile: true,
+      bleHasOta: false,
+      bleMtu: 23,
       statusMessage: 'Desconectado',
     );
     _appendLog(LogDirection.sys, 'Desconectado.');
@@ -292,7 +447,11 @@ class AppController extends Notifier<AppState> {
     if (!state.isConnected || state.isFlashing) return;
     final payload = appendNewline ? '$text\n' : text;
     try {
-      await _serial.send(payload);
+      if (state.transport == ConnectionTransport.ble) {
+        await _ble.send(payload);
+      } else {
+        await _serial.send(payload);
+      }
       _appendLog(LogDirection.tx, text);
     } catch (e) {
       _appendLog(LogDirection.err, 'Error al enviar: $e');
@@ -328,6 +487,18 @@ class AppController extends Notifier<AppState> {
 
   Future<void> resetDevice() async {
     if (!state.isConnected || state.isFlashing) return;
+    if (state.transport == ConnectionTransport.ble) {
+      if (state.board == BoardType.arduino) {
+        _appendLog(
+          LogDirection.sys,
+          'Aviso: Arduino por HM-10 no admite reset remoto sin cableado adicional.',
+        );
+        return;
+      }
+      _appendLog(LogDirection.sys, 'Reiniciando ${state.board.label} por BLE…');
+      await sendText(Commands.reset().trim(), appendNewline: true);
+      return;
+    }
     final hint = switch (state.board) {
       BoardType.pico => 'comando JSON reset',
       BoardType.arduino => 'pulso DTR',
@@ -343,10 +514,22 @@ class AppController extends Notifier<AppState> {
       LogDirection.sys,
       'Enviando Raspberry Pi Pico a modo BOOTSEL…',
     );
-    await _serial.enterPicoBootsel();
+    if (state.transport == ConnectionTransport.ble) {
+      try {
+        await _ble.send(Commands.bootsel());
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await _ble.disconnect();
+    } else {
+      await _serial.enterPicoBootsel();
+    }
     state = state.copyWith(
       status: ConnectionStatus.disconnected,
+      transport: ConnectionTransport.none,
       clearConnectedDevice: true,
+      clearConnectedBleDevice: true,
+      clearBleProfile: true,
+      bleHasOta: false,
       board: BoardType.pico,
       statusMessage: 'Pico reiniciando en modo BOOTSEL…',
     );
@@ -368,7 +551,7 @@ class AppController extends Notifier<AppState> {
     final transport = _serial.transport;
     if (transport == null) {
       state = state.copyWith(
-        flashError: 'Conecta primero el ESP32 por USB.',
+        flashError: 'Conecta primero el ESP32 por USB OTG.',
       );
       return;
     }
@@ -421,6 +604,75 @@ class AppController extends Notifier<AppState> {
         status: _serial.isConnected
             ? ConnectionStatus.connected
             : ConnectionStatus.disconnected,
+        transport: _serial.isConnected
+            ? ConnectionTransport.usb
+            : ConnectionTransport.none,
+      );
+    }
+  }
+
+  Future<void> flashEsp32BleOta({required Uint8List image}) async {
+    if (!_ble.isConnected || !_ble.hasOtaService) {
+      state = state.copyWith(
+        flashError: 'Conecta por BLE un ESP32 con firmware v1.3.0+ (OTA activa).',
+      );
+      return;
+    }
+
+    _ble.otaActive = true;
+    state = state.copyWith(
+      status: ConnectionStatus.flashing,
+      board: BoardType.esp32,
+      flashProgress: 0.0,
+      flashStage: 'Preparando OTA por BLE…',
+      flashLogs: ['Iniciando OTA por BLE (${image.length} bytes)…'],
+      clearFlashError: true,
+    );
+
+    try {
+      final link = await _ble.createOtaLink();
+      final flasher = BleOtaFlasher(link);
+      await flasher.flash(
+        image: image,
+        onProgress: (p) {
+          final logs = p.logLine == null
+              ? state.flashLogs
+              : [...state.flashLogs, p.logLine!];
+          state = state.copyWith(
+            flashProgress: p.fraction,
+            flashStage: p.stage,
+            flashLogs: logs,
+          );
+        },
+      );
+      _appendLog(LogDirection.sys, 'OTA por BLE completada. ESP32 reiniciando.');
+    } on BleOtaException catch (e) {
+      state = state.copyWith(
+        flashStage: 'Error en OTA BLE',
+        flashError: e.message,
+        flashLogs: [...state.flashLogs, 'ERROR: ${e.message}'],
+      );
+      _appendLog(LogDirection.err, 'OTA BLE falló: ${e.message}');
+    } catch (e) {
+      state = state.copyWith(
+        flashStage: 'Error en OTA BLE',
+        flashError: '$e',
+        flashLogs: [...state.flashLogs, 'ERROR: $e'],
+      );
+      _appendLog(LogDirection.err, 'OTA BLE falló: $e');
+    } finally {
+      _ble.otaActive = false;
+      final stillConnected = _ble.isConnected;
+      state = state.copyWith(
+        status: stillConnected
+            ? ConnectionStatus.connected
+            : ConnectionStatus.disconnected,
+        transport: stillConnected
+            ? ConnectionTransport.ble
+            : ConnectionTransport.none,
+        clearConnectedBleDevice: !stillConnected,
+        clearBleProfile: !stillConnected,
+        bleHasOta: stillConnected ? _ble.hasOtaService : false,
       );
     }
   }
@@ -434,7 +686,7 @@ class AppController extends Notifier<AppState> {
     final transport = _serial.transport;
     if (transport == null) {
       state = state.copyWith(
-        flashError: 'Conecta primero el Arduino por USB.',
+        flashError: 'Conecta primero el Arduino por USB OTG.',
       );
       return;
     }
@@ -491,6 +743,9 @@ class AppController extends Notifier<AppState> {
         status: _serial.isConnected
             ? ConnectionStatus.connected
             : ConnectionStatus.disconnected,
+        transport: _serial.isConnected
+            ? ConnectionTransport.usb
+            : ConnectionTransport.none,
       );
     }
   }
@@ -572,10 +827,16 @@ class AppController extends Notifier<AppState> {
         flashLogs: [...state.flashLogs, 'ERROR: $e'],
       );
     } finally {
+      final activeTransport = _serial.isConnected
+          ? ConnectionTransport.usb
+          : (_ble.isConnected
+              ? ConnectionTransport.ble
+              : ConnectionTransport.none);
       state = state.copyWith(
-        status: _serial.isConnected
-            ? ConnectionStatus.connected
-            : ConnectionStatus.disconnected,
+        status: activeTransport == ConnectionTransport.none
+            ? ConnectionStatus.disconnected
+            : ConnectionStatus.connected,
+        transport: activeTransport,
       );
     }
   }

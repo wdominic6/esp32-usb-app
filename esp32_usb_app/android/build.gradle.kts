@@ -12,6 +12,20 @@ val newBuildDir: Directory =
 rootProject.layout.buildDirectory.value(newBuildDir)
 
 subprojects {
+    buildscript {
+        configurations.matching { it.name == "classpath" }.all {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "com.android.tools.build" && requested.name == "gradle") {
+                    useVersion("9.3.1")
+                } else if (
+                    requested.group == "org.jetbrains.kotlin" &&
+                    requested.name.startsWith("kotlin-gradle-plugin")
+                ) {
+                    useVersion("2.4.20")
+                }
+            }
+        }
+    }
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }

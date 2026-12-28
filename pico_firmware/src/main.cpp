@@ -1,6 +1,7 @@
-// Firmware de ejemplo: Raspberry Pi Pico (RP2040 / Pico W / Pico 2) <-> Android por USB CDC.
+// Firmware de ejemplo: Raspberry Pi Pico (RP2040 / Pico W / Pico 2 / Pico 2 W)
+// <-> app Android por USB CDC y (en Pico W / Pico 2 W) por BLE (NUS).
 //
-// Habla exactamente el mismo protocolo JSON por líneas que el firmware del ESP32:
+// Habla exactamente el mismo protocolo JSON por líneas que el ESP32 y Arduino:
 //   App -> Pico:
 //     {"cmd":"ping"}
 //     {"cmd":"hello"}
@@ -11,18 +12,26 @@
 //     {"cmd":"reset"}
 //     {"cmd":"bootsel"}
 //   Pico -> App:
-//     {"type":"hello","fw":"1.1.0","chip":"RP2040","board":"pico","relays":2}
+//     {"type":"hello","fw":"1.3.0","chip":"RP2040-W","board":"pico","relays":2,"ble":true}
 //     {"type":"ack","cmd":"led","ok":true}
 //     {"type":"data","t":12345,"temp":26.4,"adc":1840}
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
+#ifdef PICO_HAS_BLE
+#include <BLE.h>
+#endif
+
 #ifndef PICO_BOARD_LABEL
 #define PICO_BOARD_LABEL "RP2040"
 #endif
 
-static const char *FW_VERSION = "1.1.0";
+#ifndef PICO_BLE_NAME
+#define PICO_BLE_NAME "Pico-USB-BLE"
+#endif
+
+static const char *FW_VERSION = "1.3.0";
 
 static const int ADC_PIN = 26;             // GP26 / ADC0
 static const int RELAY_PINS[] = {14, 15};  // GP14 y GP15
@@ -31,12 +40,29 @@ static const int RELAY_COUNT = sizeof(RELAY_PINS) / sizeof(RELAY_PINS[0]);
 static uint32_t sendPeriodMs = 200;
 static bool streaming = true;
 static uint32_t lastSend = 0;
-static bool helloSent = false;
-static String rxLine;
+static bool usbHelloSent = false;
+static String usbRxLine;
+
+#ifdef PICO_HAS_BLE
+// RX 256 B para comandos JSON completos; TX 20 B para encajar en MTU BLE por defecto.
+static BLEServiceUART bleUart(256, 20);
+static bool bleHelloSent = false;
+static String bleRxLine;
+#endif
 
 static void sendJson(JsonDocument &doc) {
-  serializeJson(doc, Serial);
-  Serial.print('\n');
+  String out;
+  serializeJson(doc, out);
+  out += '\n';
+
+  if (Serial) {
+    Serial.print(out);
+  }
+#ifdef PICO_HAS_BLE
+  if (bleUart) {
+    bleUart.write(reinterpret_cast<const uint8_t *>(out.c_str()), out.length());
+  }
+#endif
 }
 
 static void sendAck(const char *cmd, bool ok) {
@@ -61,6 +87,11 @@ static void sendHello() {
   doc["chip"] = PICO_BOARD_LABEL;
   doc["board"] = "pico";
   doc["relays"] = RELAY_COUNT;
+#ifdef PICO_HAS_BLE
+  doc["ble"] = true;
+#else
+  doc["ble"] = false;
+#endif
   sendJson(doc);
 }
 
@@ -99,12 +130,12 @@ static void handleLine(const String &line) {
     sendAck("stream", true);
   } else if (strcmp(cmd, "reset") == 0) {
     sendAck("reset", true);
-    Serial.flush();
+    if (Serial) Serial.flush();
     delay(80);
     rp2040.reboot();
   } else if (strcmp(cmd, "bootsel") == 0) {
     sendAck("bootsel", true);
-    Serial.flush();
+    if (Serial) Serial.flush();
     delay(80);
     rp2040.rebootToBootloader();
   } else {
@@ -116,10 +147,26 @@ static void sendTelemetry() {
   JsonDocument doc;
   doc["type"] = "data";
   doc["t"] = millis();
-  // Sensor de temperatura interno real del RP2040/RP2350 (sin sensores externos).
   doc["temp"] = serialized(String(analogReadTemp(), 2));
-  doc["adc"] = analogRead(ADC_PIN);  // GP26 (0..4095)
+  doc["adc"] = analogRead(ADC_PIN);
   sendJson(doc);
+}
+
+static void pollStream(Stream &stream, String &buf) {
+  while (stream.available()) {
+    char c = static_cast<char>(stream.read());
+    if (c == '\n' || c == '\r') {
+      if (buf.length() > 0) {
+        handleLine(buf);
+        buf = "";
+      }
+    } else if (buf.length() < 512) {
+      buf += c;
+    } else {
+      buf = "";
+      sendError("linea_demasiado_larga");
+    }
+  }
 }
 
 void setup() {
@@ -131,35 +178,46 @@ void setup() {
     digitalWrite(RELAY_PINS[i], LOW);
   }
   analogReadResolution(12);
+
+#ifdef PICO_HAS_BLE
+  BLE.begin(PICO_BLE_NAME);
+  BLE.server()->addService(&bleUart);
+  BLE.startAdvertising();
+  bleUart.setAutoflush(30);
+#endif
 }
 
 void loop() {
-  // En USB CDC nativo, Serial pasa a true cuando la app abre el puerto con DTR=true.
-  if (Serial && !helloSent) {
-    helloSent = true;
-    Serial.println("Raspberry Pi Pico lista (log de texto plano)");
+  if (Serial && !usbHelloSent) {
+    usbHelloSent = true;
+    Serial.println("Raspberry Pi Pico lista (USB + protocol JSON)");
     sendHello();
   } else if (!Serial) {
-    helloSent = false;
+    usbHelloSent = false;
   }
 
-  while (Serial.available()) {
-    char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (rxLine.length() > 0) {
-        handleLine(rxLine);
-        rxLine = "";
-      }
-    } else if (rxLine.length() < 512) {
-      rxLine += c;
-    } else {
-      rxLine = "";
-      sendError("linea_demasiado_larga");
-    }
+#ifdef PICO_HAS_BLE
+  if (bleUart && !bleHelloSent) {
+    bleHelloSent = true;
+    delay(200);
+    sendHello();
+  } else if (!bleUart) {
+    bleHelloSent = false;
   }
+#endif
+
+  pollStream(Serial, usbRxLine);
+#ifdef PICO_HAS_BLE
+  pollStream(bleUart, bleRxLine);
+#endif
+
+  bool anyClient = bool(Serial);
+#ifdef PICO_HAS_BLE
+  anyClient = anyClient || bool(bleUart);
+#endif
 
   uint32_t now = millis();
-  if (Serial && streaming && now - lastSend >= sendPeriodMs) {
+  if (anyClient && streaming && now - lastSend >= sendPeriodMs) {
     lastSend = now;
     sendTelemetry();
   }

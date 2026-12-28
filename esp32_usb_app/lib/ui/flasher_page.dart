@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../flasher/esp_flasher.dart';
 import '../flasher/intel_hex.dart';
@@ -10,6 +10,8 @@ import '../flasher/stk500_flasher.dart';
 import '../flasher/uf2_parser.dart';
 import '../services/serial_service.dart';
 import '../state/app_state.dart';
+
+enum _EspFlashMethod { usbRom, bleOta }
 
 class FlasherPage extends ConsumerStatefulWidget {
   const FlasherPage({super.key});
@@ -20,6 +22,7 @@ class FlasherPage extends ConsumerStatefulWidget {
 
 class _FlasherPageState extends ConsumerState<FlasherPage> {
   // ESP32 (.bin)
+  _EspFlashMethod _espMethod = _EspFlashMethod.usbRom;
   String? _binFileName;
   Uint8List? _binBytes;
   FlashMode _espMode = FlashMode.appOnly;
@@ -41,6 +44,9 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
   String? _hexPickError;
 
   static const _flashBauds = [115200, 230400, 460800, 921600];
+
+  bool get _isMergedBin =>
+      (_binFileName ?? '').toLowerCase().contains('merged');
 
   Future<void> _pickBinFile() async {
     setState(() => _espPickError = null);
@@ -121,6 +127,10 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
   Future<void> _startEspFlash() async {
     final bytes = _binBytes;
     if (bytes == null) return;
+    if (_espMethod == _EspFlashMethod.bleOta) {
+      await ref.read(appStateProvider.notifier).flashEsp32BleOta(image: bytes);
+      return;
+    }
     await ref.read(appStateProvider.notifier).flashFirmware(
           image: bytes,
           mode: _espMode,
@@ -157,10 +167,13 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
     final colors = Theme.of(context).colorScheme;
 
     final tipText = switch (state.board) {
-      BoardType.esp32 =>
-        'Consejo: si tu placa con CH340 no entra sola al bootloader, mantén '
-            'presionado el botón BOOT al pulsar "Flashear ESP32" y suéltalo cuando '
-            'aparezca "Sincronizado con el ROM".',
+      BoardType.esp32 => _espMethod == _EspFlashMethod.bleOta
+          ? 'Consejo: la OTA por BLE actualiza solo la app (firmware.bin). '
+              'La primera vez debes cargar firmware_merged.bin v1.3.0+ por USB OTG '
+              'para instalar la tabla de particiones OTA.'
+          : 'Consejo: si tu placa con CH340 no entra sola al bootloader, mantén '
+              'presionado el botón BOOT al pulsar "Flashear ESP32" y suéltalo cuando '
+              'aparezca "Sincronizado con el ROM".',
       BoardType.pico =>
         'Consejo: al copiar el .uf2 en la unidad RPI-RP2 o RP2350, '
             'la Raspberry Pi Pico graba la flash y reinicia sola.',
@@ -267,11 +280,52 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
     AppState state,
     ColorScheme colors,
   ) {
-    final canFlash = state.status == ConnectionStatus.connected &&
+    final canFlashUsb = state.status == ConnectionStatus.connected &&
+        state.transport == ConnectionTransport.usb &&
         _binBytes != null &&
+        !state.isFlashing;
+    final canFlashBle = state.status == ConnectionStatus.connected &&
+        state.transport == ConnectionTransport.ble &&
+        state.bleHasOta &&
+        _binBytes != null &&
+        !_isMergedBin &&
         !state.isFlashing;
 
     return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Método de flasheo ESP32',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<_EspFlashMethod>(
+                segments: const [
+                  ButtonSegment(
+                    value: _EspFlashMethod.usbRom,
+                    icon: Icon(Icons.usb),
+                    label: Text('USB OTG (ROM)'),
+                  ),
+                  ButtonSegment(
+                    value: _EspFlashMethod.bleOta,
+                    icon: Icon(Icons.bluetooth),
+                    label: Text('BLE OTA'),
+                  ),
+                ],
+                selected: {_espMethod},
+                onSelectionChanged: state.isFlashing
+                    ? null
+                    : (s) => setState(() => _espMethod = s.first),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -294,9 +348,27 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
                 )
               else
                 Text(
-                  'Ningún archivo seleccionado.',
+                  _espMethod == _EspFlashMethod.bleOta
+                      ? 'Elige firmware.bin (solo app, NO firmware_merged.bin).'
+                      : 'Ningún archivo seleccionado.',
                   style: TextStyle(color: colors.onSurfaceVariant),
                 ),
+              if (_espMethod == _EspFlashMethod.bleOta && _isMergedBin) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colors.errorContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'No uses firmware_merged.bin para BLE OTA. Selecciona firmware.bin '
+                    '(el binario de solo aplicación).',
+                    style: TextStyle(color: colors.onErrorContainer),
+                  ),
+                ),
+              ],
               if (_espPickError != null) ...[
                 const SizedBox(height: 6),
                 Text(_espPickError!, style: TextStyle(color: colors.error)),
@@ -312,74 +384,127 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
         ),
       ),
       const SizedBox(height: 12),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '2. Opciones de flasheo (ESP32 ROM)',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 10),
-              SegmentedButton<FlashMode>(
-                segments: FlashMode.values
-                    .map((m) => ButtonSegment(value: m, label: Text(m.label)))
-                    .toList(),
-                selected: {_espMode},
-                onSelectionChanged: state.isFlashing
-                    ? null
-                    : (s) => setState(() => _espMode = s.first),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _espMode == FlashMode.appOnly
-                    ? 'Usa firmware.bin. Conserva el bootloader y tabla de particiones existentes.'
-                    : 'Usa firmware_merged.bin. Sobrescribe desde 0x0 (bootloader + particiones + app).',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  const Text('Velocidad de carga: '),
-                  const SizedBox(width: 8),
-                  DropdownButton<int>(
-                    value: _espBaud,
-                    items: _flashBauds
-                        .map((b) => DropdownMenuItem(value: b, child: Text('$b')))
-                        .toList(),
-                    onChanged: state.isFlashing
-                        ? null
-                        : (v) {
-                            if (v != null) setState(() => _espBaud = v);
-                          },
-                  ),
-                ],
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Verificar MD5 después de escribir'),
-                value: _verifyMd5,
-                onChanged: state.isFlashing
-                    ? null
-                    : (v) => setState(() => _verifyMd5 = v),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: canFlash ? _startEspFlash : null,
-                  icon: const Icon(Icons.bolt),
-                  label: Text(
-                    state.isFlashing ? 'Flasheando…' : 'Flashear ESP32',
+      if (_espMethod == _EspFlashMethod.usbRom)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '2. Opciones de flasheo (ESP32 ROM)',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<FlashMode>(
+                  segments: FlashMode.values
+                      .map((m) => ButtonSegment(value: m, label: Text(m.label)))
+                      .toList(),
+                  selected: {_espMode},
+                  onSelectionChanged: state.isFlashing
+                      ? null
+                      : (s) => setState(() => _espMode = s.first),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _espMode == FlashMode.appOnly
+                      ? 'Usa firmware.bin. Conserva el bootloader y tabla de particiones existentes.'
+                      : 'Usa firmware_merged.bin. Sobrescribe desde 0x0 (bootloader + particiones OTA + app).',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Text('Velocidad de carga: '),
+                    const SizedBox(width: 8),
+                    DropdownButton<int>(
+                      value: _espBaud,
+                      items: _flashBauds
+                          .map((b) =>
+                              DropdownMenuItem(value: b, child: Text('$b')))
+                          .toList(),
+                      onChanged: state.isFlashing
+                          ? null
+                          : (v) {
+                              if (v != null) setState(() => _espBaud = v);
+                            },
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Verificar MD5 después de escribir'),
+                  value: _verifyMd5,
+                  onChanged: state.isFlashing
+                      ? null
+                      : (v) => setState(() => _verifyMd5 = v),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: canFlashUsb ? _startEspFlash : null,
+                    icon: const Icon(Icons.bolt),
+                    label: Text(
+                      state.isFlashing ? 'Flasheando…' : 'Flashear ESP32',
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
+          ),
+        )
+      else
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '2. Estado de OTA por BLE',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                if (state.transport == ConnectionTransport.ble &&
+                    state.bleHasOta)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.check_circle,
+                      color: Colors.green.shade600,
+                    ),
+                    title: const Text('Servicio OTA detectado'),
+                    subtitle: Text(
+                      'MTU negociado: ${state.bleMtu} bytes • listo para enviar firmware.bin',
+                    ),
+                  )
+                else
+                  Text(
+                    state.transport == ConnectionTransport.ble
+                        ? 'El dispositivo BLE conectado no expone el servicio OTA. '
+                            'Flashea primero firmware_merged.bin v1.3.0+ por USB OTG.'
+                        : 'Conecta tu ESP32 desde la pestaña BLE (en el botón de conexión superior). '
+                            'La placa debe tener firmware v1.3.0+ con particiones OTA (min_spiffs).',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: canFlashBle ? _startEspFlash : null,
+                    icon: const Icon(Icons.bluetooth_audio),
+                    label: Text(
+                      state.isFlashing
+                          ? 'Enviando por BLE…'
+                          : 'Flashear por BLE OTA',
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
     ];
   }
 
@@ -393,6 +518,26 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
     final canFlash = _uf2Bytes != null && !state.isFlashing;
 
     return [
+      if (state.transport == ConnectionTransport.ble)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Estás conectado por BLE. Puedes enviar la Pico a BOOTSEL abajo, '
+                    'pero copiar el archivo .uf2 requiere cable USB OTG.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      if (state.transport == ConnectionTransport.ble) const SizedBox(height: 12),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -424,7 +569,7 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
                 )
               else
                 Text(
-                  'Elige un archivo .uf2 (C++ o MicroPython para Pico / Pico W / Pico 2).',
+                  'Elige un archivo .uf2 (C++ o MicroPython para Pico / Pico W / Pico 2 / Pico 2 W).',
                   style: TextStyle(color: colors.onSurfaceVariant),
                 ),
               if (_uf2PickError != null) ...[
@@ -512,10 +657,30 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
     ColorScheme colors,
   ) {
     final canFlash = state.status == ConnectionStatus.connected &&
+        state.transport == ConnectionTransport.usb &&
         _hexImage != null &&
         !state.isFlashing;
 
     return [
+      if (state.transport == ConnectionTransport.ble)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Flashear archivos .hex en Arduino Uno/Nano requiere conexión por cable USB OTG.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      if (state.transport == ConnectionTransport.ble) const SizedBox(height: 12),
       Card(
         child: Padding(
           padding: const EdgeInsets.all(14),
