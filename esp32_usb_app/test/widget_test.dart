@@ -1,9 +1,12 @@
 import 'package:esp32_usb_app/main.dart';
+import 'package:esp32_usb_app/theme/lab_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('renders ESP / Pico / Arduino app with all 4 tabs and 3 flasher modes',
+  testWidgets(
+      'renders ESP / Pico / Arduino app with all 4 tabs and 3 flasher modes',
       (tester) async {
     await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
     await tester.pump();
@@ -19,5 +22,92 @@ void main() {
     expect(find.text('ESP32 (.bin)'), findsOneWidget);
     expect(find.text('Pico (.uf2)'), findsOneWidget);
     expect(find.text('Arduino (.hex)'), findsOneWidget);
+  });
+
+  testWidgets('navigates all tabs and flasher sub-modes without errors',
+      (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
+    await tester.pump();
+
+    // Terminal defaults
+    expect(find.text('Autoscroll'), findsOneWidget);
+    expect(find.text('HEX'), findsOneWidget);
+
+    // Control tab
+    await tester.tap(find.text('Control'));
+    await tester.pumpAndSettle();
+    expect(find.text('LED integrado'), findsOneWidget);
+    expect(find.text('Relé 1'), findsOneWidget);
+    expect(find.text('Relé 2'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Telemetría automática'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Telemetría automática'), findsOneWidget);
+
+    // Charts tab (empty state)
+    await tester.tap(find.text('Gráficas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Esperando telemetría…'), findsOneWidget);
+
+    // Flasher tab sub-modes
+    await tester.tap(find.text('Flashear'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('BLE OTA'));
+    await tester.pumpAndSettle();
+    expect(find.text('Estado de OTA por BLE'), findsOneWidget);
+
+    await tester.tap(find.text('Pico (.uf2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Archivo de firmware (.uf2)'), findsOneWidget);
+
+    await tester.tap(find.text('Arduino (.hex)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bootloader Arduino (STK500v1)'), findsOneWidget);
+  });
+
+  testWidgets('toggles between dark and light lab themes from AppBar',
+      (tester) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const Esp32UsbApp(),
+      ),
+    );
+    await tester.pump();
+
+    expect(container.read(themeModeProvider), ThemeMode.system);
+    await tester.tap(find.byTooltip('Cambiar tema'));
+    await tester.pumpAndSettle();
+    final afterFirst = container.read(themeModeProvider);
+    expect(afterFirst, anyOf(ThemeMode.dark, ThemeMode.light));
+
+    await tester.tap(find.byTooltip('Cambiar tema'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(themeModeProvider),
+      afterFirst == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
+    );
+  });
+
+  testWidgets('opens connection modal and switches between USB OTG and BLE',
+      (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
+    await tester.pump();
+
+    await tester.tap(find.text('Desconectado'));
+    await tester.pumpAndSettle();
+    expect(find.text('Conexión USB OTG'), findsOneWidget);
+    expect(find.text('USB OTG'), findsOneWidget);
+    expect(find.text('BLE (Sin cables)'), findsOneWidget);
+
+    await tester.tap(find.text('BLE (Sin cables)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Conexión BLE (sin cables)'), findsOneWidget);
+    expect(find.text('Buscar BLE'), findsOneWidget);
   });
 }

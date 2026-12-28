@@ -16,6 +16,8 @@ App **Android (Flutter)** para conectar, monitorear, controlar, graficar y flash
    - **Raspberry Pi Pico (`.uf2`):** valida bloques UF2 y chip destino (`RP2040` / `RP2350`), detecta `BOOTSEL` (`0x2E8A`) y copia el `.uf2` a la unidad `RPI-RP2` / `RP2350` vía USB OTG.
    - **Arduino Uno / Nano (`.hex`):** parser Intel HEX + protocolo **STK500v1** (Optiboot `115200 baud` y bootloader antiguo de Nano `57600 baud`) con verificación byte a byte vía USB OTG.
 
+5. **Interfaz Hardware Lab (v1.4.0):** tema moderno **Oscuro y Claro** inspirado en un osciloscopio de laboratorio con selector rápido en la barra superior, insignias de transporte/pines en tipografía monoespaciada y consola integrada. [Design System en Figma](https://www.figma.com/design/nJYonX2nsFcYL1QItwB1V0).
+
 ## Perfiles BLE soportados
 - **Nordic UART Service (NUS):** `6e400001-b5a3-f393-e0a9-e50e24dcca9e` (RX `...0002`, TX `...0003`) — **ESP32**, **Pico W**, **Pico 2 W** (C++ y MicroPython).
 - **HM-10 / JDY-23 / AT-09:** `0000ffe0-...` (`ffe1` / `ffe2`) — **Arduino Uno/Nano** (y Pico sin W) con módulo externo en `D10` (RX ← módulo TX) y `D11` (TX → módulo RX, 9600 baud). *Usa divisor de voltaje 5V→3.3V en la línea TX de Arduino si tu módulo no es tolerante a 5V.*
@@ -29,7 +31,7 @@ App **Android (Flutter)** para conectar, monitorear, controlar, graficar y flash
 - `arduino_firmware/` — Firmware v1.3.0 para Arduino Uno y Nano en PlatformIO (`.hex`, USB + HM-10/JDY-23 opcional en `D10`/`D11`).
 
 ## Instalación rápida (desde Releases)
-1. En **Releases → Assets** (`v1.3.1`), descarga e instala **`esp32-usb-app-arm64.apk`** (recomendado para la mayoría de teléfonos Android modernos) o **`esp32-usb-app-armeabi-v7a.apk`** (teléfonos antiguos de 32 bits).
+1. En **Releases → Assets** (`v1.4.0`), descarga e instala **`esp32-usb-app-arm64.apk`** (recomendado para la mayoría de teléfonos Android modernos) o **`esp32-usb-app-armeabi-v7a.apk`** (teléfonos antiguos de 32 bits).
 2. **ESP32:**
    - **Primera carga (USB OTG):** descarga `firmware_merged.bin` → **Flashear → ESP32 (.bin) → USB OTG (ROM)** en modo **Imagen completa (`0x0`)**.
    - **Siguientes cargas sin cables (BLE OTA):** conecta el ESP32 desde la pestaña **BLE (Sin cables)**, ve a **Flashear → ESP32 (.bin) → BLE OTA**, elige `firmware.bin` *(no `firmware_merged.bin`)* y pulsa **Flashear por BLE OTA**.

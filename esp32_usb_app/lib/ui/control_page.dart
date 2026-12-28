@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/serial_service.dart';
 import '../state/app_state.dart';
+import '../theme/lab_theme.dart';
+import 'widgets/lab_widgets.dart';
 
 class ControlPage extends ConsumerWidget {
   const ControlPage({super.key});
@@ -13,6 +15,7 @@ class ControlPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final lab = context.lab;
     final enabled = state.status == ConnectionStatus.connected;
 
     final ledPinLabel = switch (state.board) {
@@ -26,157 +29,412 @@ class ControlPage extends ConsumerWidget {
       BoardType.arduino => const ['D7', 'D8'],
     };
 
-    final transportLabel = switch (state.transport) {
-      ConnectionTransport.usb => 'USB OTG (${state.baudRate} baud)',
-      ConnectionTransport.ble =>
-        'BLE · ${state.bleProfile?.label ?? "UART"} · MTU ${state.bleMtu}'
-            '${state.bleHasOta ? " · OTA lista" : ""}',
-      ConnectionTransport.none => 'Sin conexión',
+    final (transportLabel, trFg, trBg, trIcon) = switch (state.transport) {
+      ConnectionTransport.usb => (
+          'USB OTG • ${state.baudRate} baud',
+          lab.usb,
+          lab.usbTint,
+          Icons.usb,
+        ),
+      ConnectionTransport.ble => (
+          'BLE • MTU ${state.bleMtu}${state.bleHasOta ? " • OTA" : ""}',
+          lab.ble,
+          lab.bleTint,
+          Icons.bluetooth_connected,
+        ),
+      ConnectionTransport.none => (
+          'Sin conexión',
+          lab.textMuted,
+          lab.surfaceElevated,
+          Icons.usb_off,
+        ),
     };
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Estado de ${state.board.label}',
-                  style: Theme.of(context).textTheme.titleMedium,
+        const LabSectionHeader(
+          label: 'Estado de placa',
+          icon: Icons.developer_board,
+        ),
+        LabCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Estado de ${state.board.label}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  LabStatusPill(
+                    label: transportLabel,
+                    icon: trIcon,
+                    foreground: trFg,
+                    background: trBg,
+                    borderColor: trFg.withValues(alpha: 0.65),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: LabMetricCell(
+                      label: 'Chip',
+                      value: state.chipName ?? '—',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: LabMetricCell(
+                      label: 'Firmware',
+                      value: state.firmwareVersion ?? '—',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: lab.consoleSurface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: lab.borderSubtle, width: 1),
                 ),
-                const SizedBox(height: 8),
-                Text('Transporte: $transportLabel'),
-                const SizedBox(height: 4),
-                Text(
-                  'Chip: ${state.chipName ?? '—'}   •   Firmware: ${state.firmwareVersion ?? '—'}',
-                ),
-                const SizedBox(height: 4),
-                Text('Última respuesta: ${state.lastAck ?? 'Sin respuesta aún'}'),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                child: Row(
                   children: [
-                    FilledButton.tonalIcon(
-                      onPressed: enabled ? notifier.sendPing : null,
-                      icon: const Icon(Icons.network_ping),
-                      label: const Text('Ping'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: enabled ? notifier.resetDevice : null,
-                      icon: const Icon(Icons.restart_alt),
-                      label: const Text('Reiniciar placa'),
-                    ),
-                    if (state.board == BoardType.pico)
-                      OutlinedButton.icon(
-                        onPressed: enabled ? notifier.enterPicoBootsel : null,
-                        icon: const Icon(Icons.usb),
-                        label: const Text('Entrar a BOOTSEL'),
+                    Text(
+                      'ACK',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: state.lastAck != null ? lab.usb : lab.textMuted,
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        state.lastAck ?? 'Sin respuesta aún',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          color: lab.textSecondary,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: enabled ? notifier.sendPing : null,
+                    icon: const Icon(Icons.network_ping, size: 17),
+                    label: const Text('Ping'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: enabled ? notifier.resetDevice : null,
+                    icon: const Icon(Icons.restart_alt, size: 17),
+                    label: const Text('Reiniciar placa'),
+                  ),
+                  if (state.board == BoardType.pico)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: enabled ? lab.warning : lab.textMuted,
+                        side: BorderSide(
+                          color: enabled ? lab.warning : lab.borderSubtle,
+                          width: 1,
+                        ),
+                      ),
+                      onPressed: enabled ? notifier.enterPicoBootsel : null,
+                      icon: const Icon(Icons.usb, size: 17),
+                      label: const Text('Entrar a BOOTSEL'),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        Card(
+        const SizedBox(height: 14),
+        const LabSectionHeader(
+          label: 'Entradas / Salidas (GPIO)',
+          icon: Icons.toggle_on_outlined,
+        ),
+        LabCard(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Column(
             children: [
-              SwitchListTile(
-                secondary: Icon(
-                  state.ledOn ? Icons.lightbulb : Icons.lightbulb_outline,
-                  color: state.ledOn ? Colors.amber.shade700 : null,
-                ),
-                title: Text('LED integrado ($ledPinLabel)'),
-                subtitle: const Text('Envía {"cmd":"led","value":0|1}'),
+              _ActuatorTile(
+                icon: state.ledOn ? Icons.lightbulb : Icons.lightbulb_outline,
+                title: 'LED integrado',
+                pinLabel: ledPinLabel,
+                commandHint: 'Envía {"cmd":"led","value":${state.ledOn ? 1 : 0}}',
                 value: state.ledOn,
-                onChanged: enabled ? notifier.toggleLed : null,
+                activeColor: lab.warning,
+                activeTint: lab.warningTint,
+                enabled: enabled,
+                onChanged: notifier.toggleLed,
               ),
               const Divider(height: 1),
               for (var i = 0; i < state.relays.length; i++) ...[
-                SwitchListTile(
-                  secondary: const Icon(Icons.power_settings_new),
-                  title: Text(
-                    'Relé ${i + 1} (${i < relayPins.length ? relayPins[i] : 'CH${i + 1}'})',
-                  ),
-                  subtitle: Text('Envía {"cmd":"relay","ch":${i + 1},"value":0|1}'),
+                _ActuatorTile(
+                  icon: Icons.power_settings_new,
+                  title: 'Relé ${i + 1}',
+                  pinLabel: i < relayPins.length ? relayPins[i] : 'CH${i + 1}',
+                  commandHint:
+                      'Envía {"cmd":"relay","ch":${i + 1},"value":${state.relays[i] ? 1 : 0}}',
                   value: state.relays[i],
-                  onChanged: enabled
-                      ? (v) => notifier.toggleRelay(i + 1, v)
-                      : null,
+                  activeColor: lab.usb,
+                  activeTint: lab.usbTint,
+                  enabled: enabled,
+                  onChanged: (v) => notifier.toggleRelay(i + 1, v),
                 ),
                 if (i < state.relays.length - 1) const Divider(height: 1),
               ],
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Telemetría automática'),
-                  subtitle: const Text('Recibir JSON de sensores continuamente'),
-                  value: state.streaming,
-                  onChanged: enabled ? notifier.setStreaming : null,
-                ),
-                const SizedBox(height: 8),
-                const Text('Intervalo de envío (ms):'),
-                const SizedBox(height: 8),
-                SegmentedButton<int>(
-                  segments: _rates
-                      .map((ms) => ButtonSegment(value: ms, label: Text('$ms')))
-                      .toList(),
-                  selected: {
-                    _rates.contains(state.rateMs) ? state.rateMs : 200,
-                  },
-                  onSelectionChanged: enabled
-                      ? (s) => notifier.setRate(s.first)
-                      : null,
-                ),
-              ],
-            ),
-          ),
+        const SizedBox(height: 14),
+        const LabSectionHeader(
+          label: 'Telemetría',
+          icon: Icons.speed,
         ),
-        if (state.series.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        LabCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    'Últimas lecturas',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: state.series.entries.map((e) {
-                      final last = e.value.isEmpty ? 0.0 : e.value.last.y;
-                      return Chip(
-                        label: Text(
-                          '${e.key}: ${last.toStringAsFixed(last == last.roundToDouble() ? 0 : 2)}',
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Telemetría automática',
+                          style: Theme.of(context).textTheme.titleSmall,
                         ),
-                      );
-                    }).toList(),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Recibir JSON de sensores continuamente',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: state.streaming,
+                    onChanged: enabled ? notifier.setStreaming : null,
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              Text(
+                'Intervalo de envío (ms):',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<int>(
+                segments: _rates
+                    .map((ms) => ButtonSegment(value: ms, label: Text('$ms')))
+                    .toList(),
+                selected: {
+                  _rates.contains(state.rateMs) ? state.rateMs : 200,
+                },
+                onSelectionChanged:
+                    enabled ? (s) => notifier.setRate(s.first) : null,
+              ),
+            ],
+          ),
+        ),
+        if (state.series.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          const LabSectionHeader(
+            label: 'Últimas lecturas',
+            icon: Icons.sensors,
+          ),
+          LabCard(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < state.series.entries.length; i++)
+                  Builder(
+                    builder: (context) {
+                      final e = state.series.entries.elementAt(i);
+                      final color = lab.chartPalette[i % lab.chartPalette.length];
+                      final last = e.value.isEmpty ? 0.0 : e.value.last.y;
+                      final formatted = last.toStringAsFixed(
+                        last == last.roundToDouble() ? 0 : 2,
+                      );
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: lab.surfaceElevated,
+                          borderRadius:
+                              BorderRadius.circular(LabMetrics.radiusFull),
+                          border: Border.all(
+                            color: color.withValues(alpha: 0.6),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${e.key}: ',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: lab.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              formatted,
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: color,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
         ],
       ],
+    );
+  }
+}
+
+class _ActuatorTile extends StatelessWidget {
+  const _ActuatorTile({
+    required this.icon,
+    required this.title,
+    required this.pinLabel,
+    required this.commandHint,
+    required this.value,
+    required this.activeColor,
+    required this.activeTint,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final String pinLabel;
+  final String commandHint;
+  final bool value;
+  final Color activeColor;
+  final Color activeTint;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final lab = context.lab;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+      child: Row(
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: value ? activeTint : lab.surfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: value ? activeColor : lab.borderSubtle,
+                width: 1,
+              ),
+              boxShadow: value
+                  ? [
+                      BoxShadow(
+                        color: activeColor.withValues(alpha: 0.25),
+                        blurRadius: 10,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Icon(
+              icon,
+              size: 20,
+              color: value ? activeColor : lab.textMuted,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    LabPinBadge(label: pinLabel),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  commandHint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 10.5,
+                    color: lab.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Switch(
+            value: value,
+            activeTrackColor: activeColor,
+            activeThumbColor: Theme.of(context).brightness == Brightness.dark
+                ? lab.canvas
+                : Colors.white,
+            onChanged: enabled ? onChanged : null,
+          ),
+        ],
+      ),
     );
   }
 }

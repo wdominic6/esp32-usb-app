@@ -1,7 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../state/app_state.dart';
+import '../theme/lab_theme.dart';
+import 'widgets/lab_widgets.dart';
 
 class TerminalPage extends ConsumerStatefulWidget {
   const TerminalPage({super.key});
@@ -43,7 +45,8 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
-    final colors = Theme.of(context).colorScheme;
+    final lab = context.lab;
+    final canSend = state.status == ConnectionStatus.connected;
 
     if (state.terminal.isNotEmpty) {
       _scrollToBottom();
@@ -52,67 +55,149 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
           child: Row(
             children: [
               FilterChip(
                 label: const Text('Autoscroll'),
                 selected: _autoScroll,
+                avatar: Icon(
+                  Icons.vertical_align_bottom,
+                  size: 14,
+                  color: _autoScroll ? lab.accent : lab.textSecondary,
+                ),
                 onSelected: (v) => setState(() => _autoScroll = v),
               ),
               const SizedBox(width: 8),
               FilterChip(
                 label: const Text('HEX'),
                 selected: _hexMode,
+                avatar: Icon(
+                  Icons.data_object,
+                  size: 14,
+                  color: _hexMode ? lab.accent : lab.textSecondary,
+                ),
                 onSelected: (v) => setState(() => _hexMode = v),
               ),
               const Spacer(),
+              LabPinBadge(label: '${state.terminal.length} msg'),
+              const SizedBox(width: 6),
               IconButton(
                 tooltip: 'Limpiar terminal',
-                icon: const Icon(Icons.delete_outline),
+                style: IconButton.styleFrom(
+                  backgroundColor: lab.surfaceElevated,
+                  minimumSize: const Size(34, 34),
+                  maximumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero,
+                  side: BorderSide(color: lab.borderSubtle, width: 1),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                icon: Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: lab.textSecondary,
+                ),
                 onPressed: notifier.clearTerminal,
               ),
             ],
           ),
         ),
-        const Divider(height: 1),
         Expanded(
           child: Container(
-            color: colors.surfaceContainerLowest,
-            child: state.terminal.isEmpty
-                ? Center(
-                    child: Text(
-                      'Sin mensajes todavía.\nConecta el ESP32 para ver el monitor serial.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: colors.onSurfaceVariant),
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: lab.consoleSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: lab.borderSubtle, width: 1),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: state.terminal.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: lab.surfaceElevated,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: lab.borderSubtle,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.terminal,
+                                size: 24,
+                                color: lab.accent,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Sin mensajes todavía.',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Conecta el ESP32, Pico o Arduino para ver el monitor serial en vivo.',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.all(10),
+                      itemCount: state.terminal.length,
+                      itemBuilder: (context, index) {
+                        final entry = state.terminal[index];
+                        return _TerminalRow(entry: entry, hexMode: _hexMode);
+                      },
                     ),
-                  )
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.all(10),
-                    itemCount: state.terminal.length,
-                    itemBuilder: (context, index) {
-                      final entry = state.terminal[index];
-                      return _TerminalRow(entry: entry, hexMode: _hexMode);
-                    },
-                  ),
+            ),
           ),
         ),
-        const Divider(height: 1),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _inputController,
-                  enabled: state.status == ConnectionStatus.connected,
-                  decoration: const InputDecoration(
+                  enabled: canSend,
+                  decoration: InputDecoration(
                     hintText: '{"cmd":"ping"} o texto libre…',
-                    isDense: true,
-                    border: OutlineInputBorder(),
+                    prefixIcon: Padding(
+                      padding: const EdgeInsets.only(left: 12, right: 6),
+                      child: Text(
+                        '>',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: canSend ? lab.accent : lab.textMuted,
+                        ),
+                      ),
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 0,
+                      minHeight: 0,
+                    ),
                   ),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                    color: lab.textPrimary,
+                  ),
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _send(),
                 ),
@@ -120,9 +205,18 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Enviar',
-                icon: const Icon(Icons.send),
-                onPressed:
-                    state.status == ConnectionStatus.connected ? _send : null,
+                style: IconButton.styleFrom(
+                  backgroundColor: lab.accent,
+                  foregroundColor: lab.onAccent,
+                  disabledBackgroundColor: lab.surfaceElevated,
+                  disabledForegroundColor: lab.textMuted,
+                  minimumSize: const Size(44, 42),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(LabMetrics.radiusSm),
+                  ),
+                ),
+                icon: const Icon(Icons.send, size: 18),
+                onPressed: canSend ? _send : null,
               ),
             ],
           ),
@@ -140,12 +234,22 @@ class _TerminalRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final (prefix, color) = switch (entry.direction) {
-      LogDirection.rx => ('<<', colors.onSurface),
-      LogDirection.tx => ('>>', colors.primary),
-      LogDirection.sys => ('--', colors.tertiary),
-      LogDirection.err => ('!!', colors.error),
+    final lab = context.lab;
+    final (tag, tagFg, tagBg, bodyColor) = switch (entry.direction) {
+      LogDirection.rx => ('RX', lab.usb, lab.usbTint, lab.textPrimary),
+      LogDirection.tx => (
+          'TX',
+          lab.accent,
+          lab.accentContainer,
+          lab.onAccentContainer,
+        ),
+      LogDirection.sys => (
+          'SYS',
+          lab.warning,
+          lab.warningTint,
+          lab.warning,
+        ),
+      LogDirection.err => ('ERR', lab.error, lab.errorTint, lab.error),
     };
     final t = entry.time;
     final ts =
@@ -155,22 +259,52 @@ class _TerminalRow extends StatelessWidget {
         : entry.text;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: SelectableText.rich(
-        TextSpan(
-          style: TextStyle(
-            fontFamily: 'monospace',
-            fontSize: 12.5,
-            color: color,
-          ),
-          children: [
-            TextSpan(
-              text: '$ts $prefix ',
-              style: TextStyle(color: colors.onSurfaceVariant),
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1.5),
+            child: Text(
+              ts,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 10.5,
+                color: lab.textMuted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
-            TextSpan(text: body),
-          ],
-        ),
+          ),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(
+              color: tagBg,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              tag,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                color: tagFg,
+              ),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: SelectableText(
+              body,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11.5,
+                height: 1.4,
+                color: bodyColor,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
