@@ -3,11 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('renders ESP32 / Pico USB app with all 4 navigation tabs', (tester) async {
+  testWidgets('renders ESP / Pico / Arduino app with all 4 tabs and 3 flasher modes',
+      (tester) async {
     await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
     await tester.pump();
 
-    expect(find.text('ESP32 / Pico USB'), findsOneWidget);
+    expect(find.text('ESP / Pico / Arduino'), findsOneWidget);
     expect(find.text('Terminal'), findsOneWidget);
     expect(find.text('Control'), findsOneWidget);
     expect(find.text('Gráficas'), findsOneWidget);
@@ -17,5 +18,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ESP32 (.bin)'), findsOneWidget);
     expect(find.text('Pico (.uf2)'), findsOneWidget);
+    expect(find.text('Arduino (.hex)'), findsOneWidget);
   });
 }

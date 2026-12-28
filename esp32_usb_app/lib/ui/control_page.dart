@@ -14,9 +14,17 @@ class ControlPage extends ConsumerWidget {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final enabled = state.status == ConnectionStatus.connected;
-    final isPico = state.board == BoardType.pico;
-    final ledPinLabel = isPico ? 'GP25 / LED' : 'GPIO2';
-    final relayPins = isPico ? const ['GP14', 'GP15'] : const ['GPIO26', 'GPIO27'];
+
+    final ledPinLabel = switch (state.board) {
+      BoardType.esp32 => 'GPIO2',
+      BoardType.pico => 'GP25 / LED',
+      BoardType.arduino => 'D13 / LED_BUILTIN',
+    };
+    final relayPins = switch (state.board) {
+      BoardType.esp32 => const ['GPIO26', 'GPIO27'],
+      BoardType.pico => const ['GP14', 'GP15'],
+      BoardType.arduino => const ['D7', 'D8'],
+    };
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -52,7 +60,7 @@ class ControlPage extends ConsumerWidget {
                       icon: const Icon(Icons.restart_alt),
                       label: const Text('Reiniciar placa'),
                     ),
-                    if (isPico)
+                    if (state.board == BoardType.pico)
                       OutlinedButton.icon(
                         onPressed: enabled ? notifier.enterPicoBootsel : null,
                         icon: const Icon(Icons.usb),

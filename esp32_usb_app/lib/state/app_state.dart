@@ -8,6 +8,7 @@ import 'package:usb_serial/usb_serial.dart';
 import '../flasher/esp_flasher.dart';
 import '../flasher/esp_rom_loader.dart';
 import '../flasher/pico_uf2_flasher.dart';
+import '../flasher/stk500_flasher.dart';
 import '../flasher/uf2_parser.dart';
 import '../services/protocol.dart';
 import '../services/serial_service.dart';
@@ -217,9 +218,13 @@ class AppController extends Notifier<AppState> {
     }
   }
 
-  Future<void> connect(UsbDevice device, {int? baud}) async {
+  Future<void> connect(
+    UsbDevice device, {
+    int? baud,
+    BoardType? boardOverride,
+  }) async {
     final targetBaud = baud ?? state.baudRate;
-    final detectedBoard = detectBoardType(device);
+    final detectedBoard = boardOverride ?? detectBoardType(device);
     state = state.copyWith(
       status: ConnectionStatus.connecting,
       board: detectedBoard,
@@ -245,6 +250,16 @@ class AppController extends Notifier<AppState> {
       try {
         await _serial.send(Commands.hello());
       } catch (_) {}
+      // En Arduino Uno/Nano, abrir el puerto puede reiniciar Optiboot (~1.5 s).
+      if (detectedBoard == BoardType.arduino) {
+        Future<void>.delayed(const Duration(milliseconds: 1800), () async {
+          if (_serial.isConnected && !state.isFlashing) {
+            try {
+              await _serial.send(Commands.hello());
+            } catch (_) {}
+          }
+        });
+      }
     } catch (e) {
       state = state.copyWith(
         status: ConnectionStatus.disconnected,
@@ -313,7 +328,11 @@ class AppController extends Notifier<AppState> {
 
   Future<void> resetDevice() async {
     if (!state.isConnected || state.isFlashing) return;
-    final hint = state.board == BoardType.pico ? 'comando JSON reset' : 'pulso RTS';
+    final hint = switch (state.board) {
+      BoardType.pico => 'comando JSON reset',
+      BoardType.arduino => 'pulso DTR',
+      BoardType.esp32 => 'pulso RTS',
+    };
     _appendLog(LogDirection.sys, 'Reiniciando ${state.board.label} ($hint)…');
     await _serial.resetDevice(boardOverride: state.board);
   }
@@ -396,6 +415,76 @@ class AppController extends Notifier<AppState> {
         flashLogs: [...state.flashLogs, 'ERROR: $e'],
       );
       _appendLog(LogDirection.err, 'Flasheo falló: $e');
+    } finally {
+      _serial.rawMode = false;
+      state = state.copyWith(
+        status: _serial.isConnected
+            ? ConnectionStatus.connected
+            : ConnectionStatus.disconnected,
+      );
+    }
+  }
+
+  Future<void> flashArduinoHex({
+    required Uint8List image,
+    required int startAddress,
+    required ArduinoFlashProfile profile,
+    bool verify = true,
+  }) async {
+    final transport = _serial.transport;
+    if (transport == null) {
+      state = state.copyWith(
+        flashError: 'Conecta primero el Arduino por USB.',
+      );
+      return;
+    }
+
+    _serial.rawMode = true;
+    state = state.copyWith(
+      status: ConnectionStatus.flashing,
+      board: BoardType.arduino,
+      flashProgress: 0.0,
+      flashStage: 'Iniciando STK500v1…',
+      flashLogs: [
+        'Iniciando flasheo Arduino (${image.length} bytes, ${profile.label})',
+      ],
+      clearFlashError: true,
+    );
+
+    try {
+      final flasher = Stk500Flasher(transport);
+      await flasher.flash(
+        image: image,
+        startAddress: startAddress,
+        profile: profile,
+        verify: verify,
+        restoreBaud: state.baudRate,
+        onProgress: (p) {
+          final logs = p.logLine == null
+              ? state.flashLogs
+              : [...state.flashLogs, p.logLine!];
+          state = state.copyWith(
+            flashProgress: p.fraction,
+            flashStage: p.stage,
+            flashLogs: logs,
+          );
+        },
+      );
+      _appendLog(LogDirection.sys, 'Sketch de Arduino flasheado OK.');
+    } on Stk500Exception catch (e) {
+      state = state.copyWith(
+        flashStage: 'Error al flashear Arduino',
+        flashError: e.message,
+        flashLogs: [...state.flashLogs, 'ERROR: ${e.message}'],
+      );
+      _appendLog(LogDirection.err, 'Flasheo Arduino falló: ${e.message}');
+    } catch (e) {
+      state = state.copyWith(
+        flashStage: 'Error al flashear Arduino',
+        flashError: '$e',
+        flashLogs: [...state.flashLogs, 'ERROR: $e'],
+      );
+      _appendLog(LogDirection.err, 'Flasheo Arduino falló: $e');
     } finally {
       _serial.rawMode = false;
       state = state.copyWith(
@@ -523,10 +612,14 @@ class AppController extends Notifier<AppState> {
           relayCount,
           (i) => i < state.relays.length ? state.relays[i] : false,
         );
-        final inferredBoard = msg.board == 'pico' ||
-                msg.chip.toUpperCase().startsWith('RP2')
+        final chipUp = msg.chip.toUpperCase();
+        final inferredBoard = msg.board == 'pico' || chipUp.startsWith('RP2')
             ? BoardType.pico
-            : state.board;
+            : (msg.board == 'arduino' || chipUp.startsWith('ATMEGA')
+                ? BoardType.arduino
+                : (msg.board == 'esp32' || chipUp.startsWith('ESP')
+                    ? BoardType.esp32
+                    : state.board));
         state = state.copyWith(
           board: inferredBoard,
           firmwareVersion: msg.firmware,

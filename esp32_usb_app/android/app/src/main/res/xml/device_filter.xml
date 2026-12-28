@@ -12,4 +12,10 @@
     <usb-device vendor-id="12346" />
     <!-- Raspberry Pi Pico / Pico W / Pico 2 (0x2E8A) -->
     <usb-device vendor-id="11914" />
+    <!-- Arduino SA (0x2341) -->
+    <usb-device vendor-id="9025" />
+    <!-- Arduino.org (0x2A03) -->
+    <usb-device vendor-id="10755" />
+    <!-- SparkFun AVR/Arduino (0x1B4F) -->
+    <usb-device vendor-id="6991" />
 </resources>

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../flasher/esp_flasher.dart';
+import '../flasher/intel_hex.dart';
+import '../flasher/stk500_flasher.dart';
 import '../flasher/uf2_parser.dart';
 import '../services/serial_service.dart';
 import '../state/app_state.dart';
@@ -30,6 +32,13 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
   Uint8List? _uf2Bytes;
   Uf2Info? _uf2Info;
   String? _uf2PickError;
+
+  // Arduino Uno / Nano (.hex)
+  String? _hexFileName;
+  IntelHexImage? _hexImage;
+  ArduinoFlashProfile _arduinoProfile = ArduinoFlashProfile.unoOrNanoNew;
+  bool _verifyArduino = true;
+  String? _hexPickError;
 
   static const _flashBauds = [115200, 230400, 460800, 921600];
 
@@ -82,6 +91,33 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
     }
   }
 
+  Future<void> _pickHexFile() async {
+    setState(() => _hexPickError = null);
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      if (files.isEmpty) return;
+      final file = files.first;
+      final raw = await file.readAsBytes();
+      final parsed = IntelHexParser.parseBytes(raw);
+      final suggestedProfile = file.name.toLowerCase().contains('nano_old')
+          ? ArduinoFlashProfile.nanoOld
+          : _arduinoProfile;
+      setState(() {
+        _hexFileName = file.name;
+        _hexImage = parsed;
+        _arduinoProfile = suggestedProfile;
+      });
+    } on IntelHexException catch (e) {
+      setState(() {
+        _hexFileName = null;
+        _hexImage = null;
+        _hexPickError = e.message;
+      });
+    } catch (e) {
+      setState(() => _hexPickError = 'No se pudo leer el archivo: $e');
+    }
+  }
+
   Future<void> _startEspFlash() async {
     final bytes = _binBytes;
     if (bytes == null) return;
@@ -103,12 +139,35 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
         );
   }
 
+  Future<void> _startArduinoFlash() async {
+    final img = _hexImage;
+    if (img == null) return;
+    await ref.read(appStateProvider.notifier).flashArduinoHex(
+          image: img.bytes,
+          startAddress: img.startAddress,
+          profile: _arduinoProfile,
+          verify: _verifyArduino,
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final colors = Theme.of(context).colorScheme;
-    final isPico = state.board == BoardType.pico;
+
+    final tipText = switch (state.board) {
+      BoardType.esp32 =>
+        'Consejo: si tu placa con CH340 no entra sola al bootloader, mantén '
+            'presionado el botón BOOT al pulsar "Flashear ESP32" y suéltalo cuando '
+            'aparezca "Sincronizado con el ROM".',
+      BoardType.pico =>
+        'Consejo: al copiar el .uf2 en la unidad RPI-RP2 o RP2350, '
+            'la Raspberry Pi Pico graba la flash y reinicia sola.',
+      BoardType.arduino =>
+        'Consejo: los Arduino Nano clones suelen usar "Nano antiguo (57600)" '
+            'y los Arduino Uno / Nano nuevos usan "Uno / Nano nuevo (115200)".',
+    };
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -117,13 +176,15 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
           segments: const [
             ButtonSegment(
               value: BoardType.esp32,
-              icon: Icon(Icons.memory),
               label: Text('ESP32 (.bin)'),
             ),
             ButtonSegment(
               value: BoardType.pico,
-              icon: Icon(Icons.developer_board),
               label: Text('Pico (.uf2)'),
+            ),
+            ButtonSegment(
+              value: BoardType.arduino,
+              label: Text('Arduino (.hex)'),
             ),
           ],
           selected: {state.board},
@@ -132,10 +193,11 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
               : (s) => notifier.selectBoard(s.first),
         ),
         const SizedBox(height: 12),
-        if (isPico)
-          ..._buildPicoSection(context, state, notifier, colors)
-        else
-          ..._buildEspSection(context, state, colors),
+        ...switch (state.board) {
+          BoardType.esp32 => _buildEspSection(context, state, colors),
+          BoardType.pico => _buildPicoSection(context, state, notifier, colors),
+          BoardType.arduino => _buildArduinoSection(context, state, colors),
+        },
         const SizedBox(height: 12),
         Card(
           child: Padding(
@@ -191,15 +253,7 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
                   ),
                 ],
                 const SizedBox(height: 10),
-                Text(
-                  isPico
-                      ? 'Consejo: al copiar el .uf2 en la unidad RPI-RP2 o RP2350, '
-                          'la Raspberry Pi Pico graba la flash y reinicia sola.'
-                      : 'Consejo: si tu placa con CH340 no entra sola al bootloader, mantén '
-                          'presionado el botón BOOT al pulsar "Flashear ESP32" y suéltalo cuando '
-                          'aparezca "Sincronizado con el ROM".',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                Text(tipText, style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
           ),
@@ -442,6 +496,113 @@ class _FlasherPageState extends ConsumerState<FlasherPage> {
                     state.isFlashing
                         ? 'Copiando UF2…'
                         : 'Seleccionar RPI-RP2 / RP2350 y flashear',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _buildArduinoSection(
+    BuildContext context,
+    AppState state,
+    ColorScheme colors,
+  ) {
+    final canFlash = state.status == ConnectionStatus.connected &&
+        _hexImage != null &&
+        !state.isFlashing;
+
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '1. Sketch compilado (.hex)',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              if (_hexFileName != null && _hexImage != null)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.verified, color: Colors.green.shade600),
+                  title: Text(_hexFileName!),
+                  subtitle: Text(
+                    'Intel HEX válido • ${_hexImage!.bytes.length} bytes '
+                    '(${(_hexImage!.bytes.length / 1024).toStringAsFixed(1)} KB) '
+                    'en 0x${_hexImage!.startAddress.toRadixString(16)}',
+                  ),
+                )
+              else
+                Text(
+                  'Elige un archivo Intel HEX (.hex) para Arduino Uno o Nano (ATmega328P).',
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              if (_hexPickError != null) ...[
+                const SizedBox(height: 6),
+                Text(_hexPickError!, style: TextStyle(color: colors.error)),
+              ],
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: state.isFlashing ? null : _pickHexFile,
+                icon: const Icon(Icons.folder_open),
+                label: const Text('Elegir archivo .hex'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '2. Bootloader Arduino (STK500v1)',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<ArduinoFlashProfile>(
+                initialValue: _arduinoProfile,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: ArduinoFlashProfile.values
+                    .map(
+                      (p) => DropdownMenuItem(value: p, child: Text(p.label)),
+                    )
+                    .toList(),
+                onChanged: state.isFlashing
+                    ? null
+                    : (v) {
+                        if (v != null) setState(() => _arduinoProfile = v);
+                      },
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Verificar flash después de escribir'),
+                value: _verifyArduino,
+                onChanged: state.isFlashing
+                    ? null
+                    : (v) => setState(() => _verifyArduino = v),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: canFlash ? _startArduinoFlash : null,
+                  icon: const Icon(Icons.bolt),
+                  label: Text(
+                    state.isFlashing ? 'Flasheando…' : 'Flashear Arduino',
                   ),
                 ),
               ),

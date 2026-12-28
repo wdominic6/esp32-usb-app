@@ -42,7 +42,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       ConnectionStatus.disconnected => ('Desconectado', colors.outline),
       ConnectionStatus.connecting => ('Conectando…', colors.tertiary),
       ConnectionStatus.connected => (
-          state.board == BoardType.pico ? 'Pico' : 'ESP32',
+          switch (state.board) {
+            BoardType.esp32 => 'ESP32',
+            BoardType.pico => 'Pico',
+            BoardType.arduino => 'Arduino',
+          },
           Colors.green.shade600,
         ),
       ConnectionStatus.flashing => ('Flasheando…', Colors.orange.shade700),
@@ -50,7 +54,7 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ESP32 / Pico USB'),
+        title: const Text('ESP / Pico / Arduino'),
         actions: [
           if (state.status == ConnectionStatus.connected)
             IconButton(
@@ -81,7 +85,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 state.bootselDevice != null
                     ? 'Raspberry Pi Pico detectada en modo BOOTSEL (${state.bootselDevice!.chipLabel}). Ve a Flashear para cargar un .uf2.'
                     : (state.statusMessage ??
-                        'Conecta tu ESP32 o Raspberry Pi Pico por cable USB OTG y toca "Conectar".'),
+                        'Conecta tu ESP32, Raspberry Pi Pico o Arduino por cable USB OTG y toca "Conectar".'),
               ),
               leading: Icon(
                 state.bootselDevice != null ? Icons.system_update : Icons.cable,
@@ -178,6 +182,16 @@ class _DevicePickerSheet extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 8),
+            SegmentedButton<BoardType>(
+              segments: const [
+                ButtonSegment(value: BoardType.esp32, label: Text('ESP32')),
+                ButtonSegment(value: BoardType.pico, label: Text('Pico')),
+                ButtonSegment(value: BoardType.arduino, label: Text('Arduino')),
+              ],
+              selected: {state.board},
+              onSelectionChanged: (s) => notifier.selectBoard(s.first),
+            ),
+            const SizedBox(height: 8),
             Row(
               children: [
                 const Text('Velocidad (baud): '),
@@ -231,7 +245,7 @@ class _DevicePickerSheet extends ConsumerWidget {
                     SizedBox(height: 8),
                     Text(
                       'No se detectó ningún puerto USB serial.\n'
-                      'Conecta tu ESP32 o Raspberry Pi Pico con cable OTG.',
+                      'Conecta tu ESP32, Raspberry Pi Pico o Arduino con cable OTG.',
                       textAlign: TextAlign.center,
                     ),
                   ],
@@ -247,6 +261,16 @@ class _DevicePickerSheet extends ConsumerWidget {
                     final isCurrent =
                         state.connectedDevice?.deviceId == device.deviceId;
                     final detected = detectBoardType(device);
+                    // Clones CH340/FTDI pueden ser ESP32 o Arduino: respetar el
+                    // selector manual si el VID es compartido.
+                    final isSharedBridge = device.vid == 0x1A86 ||
+                        device.vid == 0x0403 ||
+                        device.vid == 0x10C4;
+                    final targetBoard = isSharedBridge &&
+                            (state.board == BoardType.arduino ||
+                                state.board == BoardType.esp32)
+                        ? state.board
+                        : detected;
                     return ListTile(
                       leading: Icon(
                         isCurrent ? Icons.check_circle : Icons.memory,
@@ -254,13 +278,16 @@ class _DevicePickerSheet extends ConsumerWidget {
                       ),
                       title: Text(describeDevice(device)),
                       subtitle: Text(
-                        '${detected.label} • ${device.manufacturerName ?? device.deviceName}',
+                        '${targetBoard.label} • ${device.manufacturerName ?? device.deviceName}',
                       ),
                       trailing: isCurrent
                           ? const Text('Activo')
                           : FilledButton.tonal(
                               onPressed: () async {
-                                await notifier.connect(device);
+                                await notifier.connect(
+                                  device,
+                                  boardOverride: targetBoard,
+                                );
                                 if (context.mounted) Navigator.pop(context);
                               },
                               child: const Text('Conectar'),
