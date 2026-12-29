@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_strings.dart';
 import '../services/serial_service.dart';
 import '../state/app_state.dart';
 import '../theme/lab_theme.dart';
@@ -15,6 +16,7 @@ class ControlPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final s = ref.watch(appStringsProvider);
     final lab = context.lab;
     final enabled = state.status == ConnectionStatus.connected;
 
@@ -31,19 +33,19 @@ class ControlPage extends ConsumerWidget {
 
     final (transportLabel, trFg, trBg, trIcon) = switch (state.transport) {
       ConnectionTransport.usb => (
-          'USB OTG • ${state.baudRate} baud',
+          s.transportUsb(state.baudRate),
           lab.usb,
           lab.usbTint,
           Icons.usb,
         ),
       ConnectionTransport.ble => (
-          'BLE • MTU ${state.bleMtu}${state.bleHasOta ? " • OTA" : ""}',
+          s.transportBle(state.bleMtu, state.bleHasOta),
           lab.ble,
           lab.bleTint,
           Icons.bluetooth_connected,
         ),
       ConnectionTransport.none => (
-          'Sin conexión',
+          s.transportDisconnected,
           lab.textMuted,
           lab.surfaceElevated,
           Icons.usb_off,
@@ -53,8 +55,8 @@ class ControlPage extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        const LabSectionHeader(
-          label: 'Estado de placa',
+        LabSectionHeader(
+          label: s.sectionBoardStatus,
           icon: Icons.developer_board,
         ),
         LabCard(
@@ -65,7 +67,7 @@ class ControlPage extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      'Estado de ${state.board.label}',
+                      s.boardStatusTitle(state.board.label),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -83,14 +85,14 @@ class ControlPage extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: LabMetricCell(
-                      label: 'Chip',
+                      label: s.metricChip,
                       value: state.chipName ?? '—',
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: LabMetricCell(
-                      label: 'Firmware',
+                      label: s.metricFirmware,
                       value: state.firmwareVersion ?? '—',
                     ),
                   ),
@@ -120,7 +122,7 @@ class ControlPage extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        state.lastAck ?? 'Sin respuesta aún',
+                        state.lastAck ?? s.noResponseYet,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -141,12 +143,12 @@ class ControlPage extends ConsumerWidget {
                   FilledButton.tonalIcon(
                     onPressed: enabled ? notifier.sendPing : null,
                     icon: const Icon(Icons.network_ping, size: 17),
-                    label: const Text('Ping'),
+                    label: Text(s.ping),
                   ),
                   OutlinedButton.icon(
                     onPressed: enabled ? notifier.resetDevice : null,
                     icon: const Icon(Icons.restart_alt, size: 17),
-                    label: const Text('Reiniciar placa'),
+                    label: Text(s.resetBoardTooltip),
                   ),
                   if (state.board == BoardType.pico)
                     OutlinedButton.icon(
@@ -159,7 +161,7 @@ class ControlPage extends ConsumerWidget {
                       ),
                       onPressed: enabled ? notifier.enterPicoBootsel : null,
                       icon: const Icon(Icons.usb, size: 17),
-                      label: const Text('Entrar a BOOTSEL'),
+                      label: Text(s.enterBootsel),
                     ),
                 ],
               ),
@@ -167,8 +169,8 @@ class ControlPage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 14),
-        const LabSectionHeader(
-          label: 'Entradas / Salidas (GPIO)',
+        LabSectionHeader(
+          label: s.sectionGpio,
           icon: Icons.toggle_on_outlined,
         ),
         LabCard(
@@ -177,9 +179,10 @@ class ControlPage extends ConsumerWidget {
             children: [
               _ActuatorTile(
                 icon: state.ledOn ? Icons.lightbulb : Icons.lightbulb_outline,
-                title: 'LED integrado',
+                title: s.onboardLed,
                 pinLabel: ledPinLabel,
-                commandHint: 'Envía {"cmd":"led","value":${state.ledOn ? 1 : 0}}',
+                commandHint:
+                    s.sendsCommand('{"cmd":"led","value":${state.ledOn ? 1 : 0}}'),
                 value: state.ledOn,
                 activeColor: lab.warning,
                 activeTint: lab.warningTint,
@@ -190,10 +193,11 @@ class ControlPage extends ConsumerWidget {
               for (var i = 0; i < state.relays.length; i++) ...[
                 _ActuatorTile(
                   icon: Icons.power_settings_new,
-                  title: 'Relé ${i + 1}',
+                  title: s.relayChannel(i + 1),
                   pinLabel: i < relayPins.length ? relayPins[i] : 'CH${i + 1}',
-                  commandHint:
-                      'Envía {"cmd":"relay","ch":${i + 1},"value":${state.relays[i] ? 1 : 0}}',
+                  commandHint: s.sendsCommand(
+                    '{"cmd":"relay","ch":${i + 1},"value":${state.relays[i] ? 1 : 0}}',
+                  ),
                   value: state.relays[i],
                   activeColor: lab.usb,
                   activeTint: lab.usbTint,
@@ -206,8 +210,8 @@ class ControlPage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 14),
-        const LabSectionHeader(
-          label: 'Telemetría',
+        LabSectionHeader(
+          label: s.sectionTelemetry,
           icon: Icons.speed,
         ),
         LabCard(
@@ -221,12 +225,12 @@ class ControlPage extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Telemetría automática',
+                          s.autoTelemetryTitle,
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Recibir JSON de sensores continuamente',
+                          s.autoTelemetrySubtitle,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -240,7 +244,7 @@ class ControlPage extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                'Intervalo de envío (ms):',
+                s.sendIntervalLabel,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
@@ -252,15 +256,15 @@ class ControlPage extends ConsumerWidget {
                   _rates.contains(state.rateMs) ? state.rateMs : 200,
                 },
                 onSelectionChanged:
-                    enabled ? (s) => notifier.setRate(s.first) : null,
+                    enabled ? (sel) => notifier.setRate(sel.first) : null,
               ),
             ],
           ),
         ),
         if (state.series.isNotEmpty) ...[
           const SizedBox(height: 14),
-          const LabSectionHeader(
-            label: 'Últimas lecturas',
+          LabSectionHeader(
+            label: s.sectionLatestReadings,
             icon: Icons.sensors,
           ),
           LabCard(

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_strings.dart';
 import '../services/ble_service.dart';
 import '../services/serial_service.dart';
 import '../state/app_state.dart';
@@ -39,6 +40,8 @@ class _HomePageState extends ConsumerState<HomePage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appStateProvider);
+    final s = ref.watch(appStringsProvider);
+    final language = ref.watch(appLanguageProvider);
     final lab = context.lab;
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
@@ -52,14 +55,14 @@ class _HomePageState extends ConsumerState<HomePage> {
     final (statusLabel, statusFg, statusBg, statusBorder, statusIcon) =
         switch (state.status) {
       ConnectionStatus.disconnected => (
-          'Desconectado',
+          s.statusDisconnected,
           lab.textSecondary,
           lab.surfaceElevated,
           lab.borderStrong,
           Icons.usb_off,
         ),
       ConnectionStatus.connecting => (
-          'Conectando…',
+          s.statusConnecting,
           lab.warning,
           lab.warningTint,
           lab.warning,
@@ -79,7 +82,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               : Icons.usb,
         ),
       ConnectionStatus.flashing => (
-          'Flasheando…',
+          s.statusFlashing,
           lab.warning,
           lab.warningTint,
           lab.warning,
@@ -92,8 +95,8 @@ class _HomePageState extends ConsumerState<HomePage> {
         title: Row(
           children: [
             Container(
-              width: 32,
-              height: 32,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
@@ -105,13 +108,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                 borderRadius: BorderRadius.circular(7),
                 child: Image.asset(
                   'assets/icon/pocketmcu_logo.png',
-                  width: 32,
-                  height: 32,
+                  width: 30,
+                  height: 30,
                   fit: BoxFit.cover,
                 ),
               ),
             ),
-            const SizedBox(width: 9),
+            const SizedBox(width: 8),
             const Flexible(
               child: Text(
                 'PocketMCU',
@@ -121,12 +124,42 @@ class _HomePageState extends ConsumerState<HomePage> {
           ],
         ),
         actions: [
+          Tooltip(
+            message: s.toggleLanguageTooltip,
+            child: Material(
+              color: lab.surfaceElevated,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: lab.borderSubtle, width: 1),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => ref.read(appLanguageProvider.notifier).toggle(),
+                child: SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Center(
+                    child: Text(
+                      language.code,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: lab.accent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
           IconButton(
-            tooltip: 'Cambiar tema',
+            tooltip: s.toggleThemeTooltip,
             style: IconButton.styleFrom(
               backgroundColor: lab.surfaceElevated,
-              minimumSize: const Size(34, 34),
-              maximumSize: const Size(34, 34),
+              minimumSize: const Size(32, 32),
+              maximumSize: const Size(32, 32),
               padding: EdgeInsets.zero,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
@@ -134,20 +167,20 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
             icon: Icon(
               isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-              size: 17,
+              size: 16,
               color: lab.textSecondary,
             ),
             onPressed: () =>
                 ref.read(themeModeProvider.notifier).toggleFrom(brightness),
           ),
           if (state.status == ConnectionStatus.connected) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             IconButton(
-              tooltip: 'Reiniciar placa',
+              tooltip: s.resetBoardTooltip,
               style: IconButton.styleFrom(
                 backgroundColor: lab.surfaceElevated,
-                minimumSize: const Size(34, 34),
-                maximumSize: const Size(34, 34),
+                minimumSize: const Size(32, 32),
+                maximumSize: const Size(32, 32),
                 padding: EdgeInsets.zero,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(8),
@@ -155,16 +188,16 @@ class _HomePageState extends ConsumerState<HomePage> {
               ),
               icon: Icon(
                 Icons.restart_alt,
-                size: 18,
+                size: 17,
                 color: lab.textSecondary,
               ),
               onPressed: () =>
                   ref.read(appStateProvider.notifier).resetDevice(),
             ),
           ],
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 10),
             child: LabStatusPill(
               label: statusLabel,
               icon: statusIcon,
@@ -192,11 +225,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                     ? Icons.system_update_alt
                     : Icons.cable,
                 message: state.bootselDevice != null
-                    ? 'Raspberry Pi Pico detectada en modo BOOTSEL (${state.bootselDevice!.chipLabel}). Ve a Flashear para cargar un .uf2.'
-                    : (state.statusMessage ??
-                        'Conecta tu ESP32, Raspberry Pi Pico o Arduino por USB OTG o BLE.'),
+                    ? s.bootselBanner(state.bootselDevice!.chipLabel)
+                    : (state.statusMessage ?? s.connectPromptBanner),
                 actionLabel:
-                    state.bootselDevice != null ? 'Ir a Flashear' : 'Conectar',
+                    state.bootselDevice != null ? s.goToFlash : s.connect,
                 onAction: state.bootselDevice != null
                     ? () => setState(() => _tab = 3)
                     : _openDeviceSheet,
@@ -224,26 +256,26 @@ class _HomePageState extends ConsumerState<HomePage> {
         child: NavigationBar(
           selectedIndex: _tab,
           onDestinationSelected: (i) => setState(() => _tab = i),
-          destinations: const [
+          destinations: [
             NavigationDestination(
-              icon: Icon(Icons.terminal_outlined),
-              selectedIcon: Icon(Icons.terminal),
-              label: 'Terminal',
+              icon: const Icon(Icons.terminal_outlined),
+              selectedIcon: const Icon(Icons.terminal),
+              label: s.tabTerminal,
             ),
             NavigationDestination(
-              icon: Icon(Icons.tune_outlined),
-              selectedIcon: Icon(Icons.tune),
-              label: 'Control',
+              icon: const Icon(Icons.tune_outlined),
+              selectedIcon: const Icon(Icons.tune),
+              label: s.tabControl,
             ),
             NavigationDestination(
-              icon: Icon(Icons.show_chart_outlined),
-              selectedIcon: Icon(Icons.show_chart),
-              label: 'Gráficas',
+              icon: const Icon(Icons.show_chart_outlined),
+              selectedIcon: const Icon(Icons.show_chart),
+              label: s.tabCharts,
             ),
             NavigationDestination(
-              icon: Icon(Icons.system_update_outlined),
-              selectedIcon: Icon(Icons.system_update),
-              label: 'Flashear',
+              icon: const Icon(Icons.system_update_outlined),
+              selectedIcon: const Icon(Icons.system_update),
+              label: s.tabFlash,
             ),
           ],
         ),
@@ -283,6 +315,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
   Widget build(BuildContext context) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final s = ref.watch(appStringsProvider);
     final lab = context.lab;
     final isUsb = _mode == _PickerMode.usb;
     final headerColor = isUsb ? lab.accent : lab.ble;
@@ -319,9 +352,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      isUsb
-                          ? 'Conexión USB OTG'
-                          : 'Conexión BLE (sin cables)',
+                      isUsb ? s.usbConnectionTitle : s.bleConnectionTitle,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -341,27 +372,27 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                         if (context.mounted) Navigator.pop(context);
                       },
                       icon: const Icon(Icons.link_off, size: 16),
-                      label: const Text('Desconectar'),
+                      label: Text(s.disconnect),
                     ),
                 ],
               ),
               const SizedBox(height: 12),
               SegmentedButton<_PickerMode>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: _PickerMode.usb,
-                    icon: Icon(Icons.usb, size: 17),
-                    label: Text('USB OTG'),
+                    icon: const Icon(Icons.usb, size: 17),
+                    label: Text(s.usbOtgLabel),
                   ),
                   ButtonSegment(
                     value: _PickerMode.ble,
-                    icon: Icon(Icons.bluetooth, size: 17),
-                    label: Text('BLE (Sin cables)'),
+                    icon: const Icon(Icons.bluetooth, size: 17),
+                    label: Text(s.bleWirelessLabel),
                   ),
                 ],
                 selected: {_mode},
-                onSelectionChanged: (s) {
-                  final next = s.first;
+                onSelectionChanged: (sel) {
+                  final next = sel.first;
                   setState(() => _mode = next);
                   if (next == _PickerMode.usb) {
                     notifier.stopBleScan();
@@ -371,9 +402,9 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
               ),
               const SizedBox(height: 12),
               if (isUsb)
-                ..._buildUsbBody(context, state, notifier)
+                ..._buildUsbBody(context, state, notifier, s)
               else
-                ..._buildBleBody(context, state, notifier),
+                ..._buildBleBody(context, state, notifier, s),
             ],
           ),
         ),
@@ -385,6 +416,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
     BuildContext context,
     AppState state,
     AppController notifier,
+    AppStrings s,
   ) {
     final lab = context.lab;
     return [
@@ -395,13 +427,13 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
           ButtonSegment(value: BoardType.arduino, label: Text('Arduino')),
         ],
         selected: {state.board},
-        onSelectionChanged: (s) => notifier.selectBoard(s.first),
+        onSelectionChanged: (sel) => notifier.selectBoard(sel.first),
       ),
       const SizedBox(height: 10),
       Row(
         children: [
           Text(
-            'Velocidad (baud):',
+            s.baudRateLabel,
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(width: 8),
@@ -436,7 +468,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
           ),
           const Spacer(),
           IconButton(
-            tooltip: 'Buscar de nuevo',
+            tooltip: s.scanAgainTooltip,
             style: IconButton.styleFrom(
               backgroundColor: lab.surfaceElevated,
               side: BorderSide(color: lab.borderSubtle, width: 1),
@@ -464,7 +496,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Pico en modo BOOTSEL',
+                      s.picoBootselTitle,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -498,7 +530,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                   Navigator.pop(context);
                   widget.onOpenFlasher();
                 },
-                child: const Text('Flashear .uf2'),
+                child: Text(s.flashUf2Button),
               ),
             ],
           ),
@@ -506,7 +538,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
         const SizedBox(height: 12),
       ],
       LabSectionHeader(
-        label: 'Puertos detectados (${state.devices.length})',
+        label: s.detectedPortsHeader(state.devices.length),
       ),
       if (state.devices.isEmpty)
         LabCard(
@@ -517,8 +549,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
               Icon(Icons.usb_off, size: 36, color: lab.textMuted),
               const SizedBox(height: 8),
               Text(
-                'No se detectó ningún puerto USB serial.\n'
-                'Conecta tu ESP32, Raspberry Pi Pico o Arduino con cable OTG.',
+                s.noUsbPortsMessage,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -596,7 +627,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                     const SizedBox(width: 8),
                     if (isCurrent)
                       Text(
-                        'Activo',
+                        s.activeLabel,
                         style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 11.5,
@@ -619,7 +650,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                           );
                           if (context.mounted) Navigator.pop(context);
                         },
-                        child: const Text('Conectar'),
+                        child: Text(s.connect),
                       ),
                   ],
                 ),
@@ -634,6 +665,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
     BuildContext context,
     AppState state,
     AppController notifier,
+    AppStrings s,
   ) {
     final lab = context.lab;
     return [
@@ -656,17 +688,17 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
               )
             : const Icon(Icons.bluetooth_searching, size: 18),
         label: Text(
-          state.isScanningBle ? 'Detener escaneo' : 'Buscar BLE',
+          state.isScanningBle ? s.stopScan : s.scanBle,
         ),
       ),
       const SizedBox(height: 8),
       Text(
-        'Compatible con ESP32 (NUS + OTA), Pico W / 2 W (NUS) y Arduino Uno/Nano con módulo HM-10 o JDY-23.',
+        s.bleCompatibilityNote,
         style: Theme.of(context).textTheme.bodySmall,
       ),
       const SizedBox(height: 12),
       LabSectionHeader(
-        label: 'Dispositivos BLE cercanos (${state.bleDevices.length})',
+        label: s.nearbyBleHeader(state.bleDevices.length),
       ),
       if (state.bleDevices.isEmpty)
         LabCard(
@@ -678,8 +710,8 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
               const SizedBox(height: 8),
               Text(
                 state.isScanningBle
-                    ? 'Buscando dispositivos BLE cercanos…'
-                    : 'Pulsa "Buscar BLE" para encontrar tu ESP32, Pico W o módulo HM-10.',
+                    ? s.scanningBleMessage
+                    : s.tapScanBleMessage,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -700,7 +732,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
               final displayName =
                   (rawName != null && rawName.trim().isNotEmpty)
                       ? rawName.trim()
-                      : 'Dispositivo sin nombre';
+                      : s.unnamedDevice;
               final isCandidate = BleService.isKnownCandidate(device);
               final rssi = device.rssi;
 
@@ -784,7 +816,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                     const SizedBox(width: 8),
                     if (isCurrent)
                       Text(
-                        'Activo',
+                        s.activeLabel,
                         style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 11.5,
@@ -808,7 +840,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                           await notifier.connectBle(device);
                           if (context.mounted) Navigator.pop(context);
                         },
-                        child: const Text('Conectar'),
+                        child: Text(s.connect),
                       ),
                   ],
                 ),

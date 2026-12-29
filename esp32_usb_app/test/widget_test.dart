@@ -111,4 +111,73 @@ void main() {
     expect(find.text('Conexión BLE (sin cables)'), findsOneWidget);
     expect(find.text('Buscar BLE'), findsOneWidget);
   });
+
+  testWidgets(
+      'switches UI language between Spanish and English across all screens and modal',
+      (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: Esp32UsbApp()));
+    await tester.pump();
+
+    // Default Spanish
+    expect(find.text('ES'), findsOneWidget);
+    expect(find.text('Gráficas'), findsOneWidget);
+    expect(find.text('Flashear'), findsOneWidget);
+    expect(find.text('Desconectado'), findsOneWidget);
+
+    // Switch to English
+    await tester.tap(find.text('ES'));
+    await tester.pumpAndSettle();
+    expect(find.text('EN'), findsOneWidget);
+    expect(find.text('Charts'), findsOneWidget);
+    expect(find.text('Flash'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
+    expect(find.text('No messages yet.'), findsOneWidget);
+
+    // Control tab in English
+    await tester.tap(find.text('Control'));
+    await tester.pumpAndSettle();
+    expect(find.text('Onboard LED'), findsOneWidget);
+    expect(find.text('Relay 1'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Automatic telemetry'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Automatic telemetry'), findsOneWidget);
+
+    // Charts tab in English
+    await tester.tap(find.text('Charts'));
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting for telemetry…'), findsOneWidget);
+
+    // Flash tab in English
+    await tester.tap(find.text('Flash'));
+    await tester.pumpAndSettle();
+    expect(find.text('ESP32 flashing method'), findsOneWidget);
+    expect(find.text('App only (0x10000)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Ready to flash'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Ready to flash'), findsOneWidget);
+
+    // Connection modal in English
+    await tester.tap(find.text('Disconnected'));
+    await tester.pumpAndSettle();
+    expect(find.text('USB OTG Connection'), findsOneWidget);
+    expect(find.text('BLE (Wireless)'), findsOneWidget);
+    await tester.tap(find.text('BLE (Wireless)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan BLE'), findsOneWidget);
+
+    // Close modal & switch back to Spanish
+    Navigator.of(tester.element(find.text('Scan BLE'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    expect(find.text('ES'), findsOneWidget);
+    expect(find.text('Gráficas'), findsOneWidget);
+    expect(find.text('Flashear'), findsOneWidget);
+  });
 }

@@ -16,6 +16,7 @@ App **Android (Flutter)** para conectar, monitorear, controlar, graficar y flash
    - **Raspberry Pi Pico (`.uf2`):** valida bloques UF2 y chip destino (`RP2040` / `RP2350`), detecta `BOOTSEL` (`0x2E8A`) y copia el `.uf2` a la unidad `RPI-RP2` / `RP2350` vía USB OTG.
    - **Arduino Uno / Nano (`.hex`):** parser Intel HEX + protocolo **STK500v1** (Optiboot `115200 baud` y bootloader antiguo de Nano `57600 baud`) con verificación byte a byte vía USB OTG.
 5. **Interfaz Hardware Lab (v1.4.0+):** tema moderno **Oscuro y Claro** inspirado en un osciloscopio de laboratorio con selector rápido en la barra superior, insignias de transporte/pines en tipografía monoespaciada y consola integrada. [Design System en Figma](https://www.figma.com/design/nJYonX2nsFcYL1QItwB1V0).
+6. **Idioma Español / Inglés (v1.6.0+):** selector rápido **`ES` / `EN`** en la barra superior que cambia toda la interfaz en vivo (pestañas, modal USB OTG / BLE, terminal, control, gráficas, flasheador y mensajes de estado) sin dependencias adicionales.
 
 ## Perfiles BLE soportados
 - **Nordic UART Service (NUS):** `6e400001-b5a3-f393-e0a9-e50e24dcca9e` (RX `...0002`, TX `...0003`) — **ESP32**, **Pico W**, **Pico 2 W** (C++ y MicroPython).
@@ -30,7 +31,7 @@ App **Android (Flutter)** para conectar, monitorear, controlar, graficar y flash
 - `arduino_firmware/` — Firmware v1.3.0 para Arduino Uno y Nano en PlatformIO (`.hex`, USB + HM-10/JDY-23 opcional en `D10`/`D11`).
 
 ## Instalación rápida (desde Releases)
-1. En **Releases → Assets** (`v1.5.0`), descarga e instala **`pocketmcu-arm64.apk`** (recomendado para la mayoría de teléfonos Android modernos) o **`pocketmcu-armeabi-v7a.apk`** (teléfonos antiguos de 32 bits).
+1. En **Releases → Assets** (`v1.6.0`), descarga e instala **`pocketmcu-arm64.apk`** (recomendado para la mayoría de teléfonos Android modernos) o **`pocketmcu-armeabi-v7a.apk`** (teléfonos antiguos de 32 bits).
    > **Si actualizas desde `v1.4.0` o anterior:** como el `applicationId` cambió a `com.wdominic.pocketmcu`, Android instalará **PocketMCU** como app nueva. Desinstala la versión anterior una sola vez y vuelve a conceder los permisos USB/BLE.
 2. **ESP32:**
    - **Primera carga (USB OTG):** descarga `firmware_merged.bin` → **Flashear → ESP32 (.bin) → USB OTG (ROM)** en modo **Imagen completa (`0x0`)**.

@@ -1,8 +1,10 @@
 import 'dart:math';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_strings.dart';
 import '../state/app_state.dart';
 import '../theme/lab_theme.dart';
 import 'widgets/lab_widgets.dart';
@@ -21,6 +23,7 @@ class _ChartsPageState extends ConsumerState<ChartsPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final s = ref.watch(appStringsProvider);
     final lab = context.lab;
     final keys = state.series.keys.toList();
 
@@ -46,12 +49,12 @@ class _ChartsPageState extends ConsumerState<ChartsPage> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Esperando telemetría…',
+                  s.waitingTelemetryTitle,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'La placa debe enviar líneas JSON con campos numéricos como:',
+                  s.waitingTelemetrySubtitle,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -137,7 +140,7 @@ class _ChartsPageState extends ConsumerState<ChartsPage> {
                 ),
               ),
               IconButton(
-                tooltip: 'Limpiar gráficas',
+                tooltip: s.clearChartsTooltip,
                 style: IconButton.styleFrom(
                   backgroundColor: lab.surfaceElevated,
                   minimumSize: const Size(34, 34),
@@ -168,6 +171,7 @@ class _ChartsPageState extends ConsumerState<ChartsPage> {
                     name: keys[i],
                     points: state.series[keys[i]] ?? const [],
                     color: lab.chartPalette[i % lab.chartPalette.length],
+                    strings: s,
                   ),
             ],
           ),
@@ -182,11 +186,13 @@ class _SeriesCard extends StatelessWidget {
     required this.name,
     required this.points,
     required this.color,
+    required this.strings,
   });
 
   final String name;
   final List<ChartPoint> points;
   final Color color;
+  final AppStrings strings;
 
   @override
   Widget build(BuildContext context) {
@@ -251,21 +257,21 @@ class _SeriesCard extends StatelessWidget {
             children: [
               Expanded(
                 child: LabMetricCell(
-                  label: 'Mín',
+                  label: strings.metricMin,
                   value: minY.toStringAsFixed(1),
                 ),
               ),
               const SizedBox(width: 6),
               Expanded(
                 child: LabMetricCell(
-                  label: 'Máx',
+                  label: strings.metricMax,
                   value: maxY.toStringAsFixed(1),
                 ),
               ),
               const SizedBox(width: 6),
               Expanded(
                 child: LabMetricCell(
-                  label: 'Muestras',
+                  label: strings.metricSamples,
                   value: '${points.length}',
                 ),
               ),

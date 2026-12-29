@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_strings.dart';
 import '../state/app_state.dart';
 import '../theme/lab_theme.dart';
 import 'widgets/lab_widgets.dart';
@@ -45,6 +46,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final s = ref.watch(appStringsProvider);
     final lab = context.lab;
     final canSend = state.status == ConnectionStatus.connected;
 
@@ -59,7 +61,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
           child: Row(
             children: [
               FilterChip(
-                label: const Text('Autoscroll'),
+                label: Text(s.autoscroll),
                 selected: _autoScroll,
                 avatar: Icon(
                   Icons.vertical_align_bottom,
@@ -70,7 +72,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
               ),
               const SizedBox(width: 8),
               FilterChip(
-                label: const Text('HEX'),
+                label: Text(s.hex),
                 selected: _hexMode,
                 avatar: Icon(
                   Icons.data_object,
@@ -83,7 +85,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
               LabPinBadge(label: '${state.terminal.length} msg'),
               const SizedBox(width: 6),
               IconButton(
-                tooltip: 'Limpiar terminal',
+                tooltip: s.clearTerminalTooltip,
                 style: IconButton.styleFrom(
                   backgroundColor: lab.surfaceElevated,
                   minimumSize: const Size(34, 34),
@@ -141,12 +143,12 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              'Sin mensajes todavía.',
+                              s.noMessagesTitle,
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Conecta el ESP32, Pico o Arduino para ver el monitor serial en vivo.',
+                              s.noMessagesSubtitle,
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
@@ -175,7 +177,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
                   controller: _inputController,
                   enabled: canSend,
                   decoration: InputDecoration(
-                    hintText: '{"cmd":"ping"} o texto libre…',
+                    hintText: s.terminalInputHint,
                     prefixIcon: Padding(
                       padding: const EdgeInsets.only(left: 12, right: 6),
                       child: Text(
@@ -204,7 +206,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
               ),
               const SizedBox(width: 8),
               IconButton.filled(
-                tooltip: 'Enviar',
+                tooltip: s.sendTooltip,
                 style: IconButton.styleFrom(
                   backgroundColor: lab.accent,
                   foregroundColor: lab.onAccent,
