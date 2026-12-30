@@ -2,10 +2,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_shell.dart';
+import 'core/platform/app_platform_service.dart';
 import 'core/theme/lab_theme.dart';
 
-void main() {
-  runApp(const ProviderScope(child: PocketMcuApp()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final initialPrefs = await AppPlatformService().loadPreferences();
+  runApp(
+    ProviderScope(
+      overrides: [
+        initialPreferencesProvider.overrideWithValue(initialPrefs),
+      ],
+      child: const PocketMcuApp(),
+    ),
+  );
 }
 
 class PocketMcuApp extends ConsumerWidget {

@@ -10,11 +10,11 @@ App **Android (Flutter)** para conectar, monitorear, controlar, graficar y flash
 2. **Panel de control:** LED integrado (`GPIO2` en ESP32, `GP25 / LED` en Pico, `D13` en Arduino), 2 relés (`GPIO26`/`GPIO27`, `GP14`/`GP15` o `D7`/`D8`), Ping, reinicio, entrada a `BOOTSEL` (Pico) y control de frecuencia de telemetría.
 3. **Gráficas en tiempo real:** grafica dinámicamente cualquier variable numérica enviada en los mensajes JSON `{"type":"data",...}`.
 4. **Flasheador integrado (sin PC):**
-   - **ESP32 (`.bin`):** USB OTG (`SLIP`, `FLASH_DEFL`, `MD5`) y **BLE OTA** (ventana `4096 B` + `MD5`; requiere haber flasheado `firmware_merged.bin` una primera vez por USB OTG).
+   - **ESP32 / S2 / S3 / C3 / C6 / C2 / H2 (`.bin`):** USB OTG (`SLIP`, `GET_SECURITY_INFO`, `USB-Serial/JTAG` `0x303A:0x1001`, `FLASH_DEFL` 16/20 B, `MD5`) y **BLE OTA** (ventana `4096 B` + `MD5`; requiere haber flasheado `firmware_merged.bin` una primera vez por USB OTG).
    - **Raspberry Pi Pico (`.uf2`):** valida bloques UF2 y chip destino (`RP2040` / `RP2350`), detecta `BOOTSEL` (`0x2E8A`) y copia el `.uf2` a la unidad `RPI-RP2` / `RP2350` vía USB OTG.
    - **Arduino Uno / Nano (`.hex`):** parser Intel HEX + protocolo **STK500v1** (Optiboot `115200 baud` y Nano antiguo `57600 baud`) con verificación byte a byte vía USB OTG.
 5. **Interfaz Hardware Lab (v1.4.0+):** tema **Oscuro y Claro** inspirado en un osciloscopio de laboratorio con selector rápido en la barra superior. [Design System en Figma](https://www.figma.com/design/nJYonX2nsFcYL1QItwB1V0).
-6. **Idioma Español / Inglés (v1.6.0+):** selector rápido **`ES` / `EN`** en la barra superior que cambia toda la interfaz en vivo sin dependencias adicionales.
+6. **Idioma Español / Inglés (v1.6.0+), persistencia nativa y Wakelock:** selector **`ES` / `EN`** en la barra superior; idioma, tema y baud rate se guardan en Android (`SharedPreferences` vía `MethodChannel`, cero paquetes extra) y la pantalla se mantiene encendida (`FLAG_KEEP_SCREEN_ON`) durante todo el flasheo.
 
 > Para el detalle completo del protocolo JSON, UUIDs BLE, pinout y flasheadores, consulta **[`docs/protocol.md`](docs/protocol.md)**.
 
@@ -25,7 +25,7 @@ pocketmcu/
 ├── app/                              # App Android PocketMCU en Flutter (paquete: pocketmcu)
 │   ├── lib/
 │   │   ├── app/                      # AppShell (AppBar, banner, NavigationBar)
-│   │   ├── core/                     # models, transport, theme, l10n, widgets
+│   │   ├── core/                     # models, platform, transport, theme, l10n, widgets
 │   │   └── features/                 # connection, terminal, control, charts, flasher
 │   └── test/                         # unit/ (protocol, flasher, state) y widget/
 ├── firmware/
@@ -39,6 +39,7 @@ pocketmcu/
 │   └── firmware/                     # Binarios de firmware compilados (.bin, .uf2, .hex)
 └── .github/workflows/
     ├── ci.yml                        # flutter analyze + flutter test en push/PR
+    ├── firmware-ci.yml               # Compila firmwares PlatformIO + valida MicroPython
     └── attach-release-assets.yml     # Compila APKs split-per-abi y adjunta assets al Release
 ```
 
@@ -46,6 +47,7 @@ pocketmcu/
 
 - Los **APKs** ya no se versionan dentro de git para mantener el repositorio ligero.
 - Cada `push` / `pull_request` sobre `app/**` ejecuta `.github/workflows/ci.yml` (`flutter analyze` + `flutter test` + verificación de imports `material_ui`).
+- Cada `push` / `pull_request` sobre `firmware/**` ejecuta `.github/workflows/firmware-ci.yml` (compila `esp32`, `pico`/`picow`/`pico2`/`pico2w`, `arduino` `uno`/`nano_old` con PlatformIO y valida sintaxis de `firmware/pico_micropython/main.py`).
 - Al publicar un Release (o ejecutar `workflow_dispatch`), `.github/workflows/attach-release-assets.yml` compila `pocketmcu-arm64.apk` y `pocketmcu-armeabi-v7a.apk` firmados con el keystore persistente (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) y los adjunta junto con `releases/firmware/*` y `firmware/pico_micropython/main.py` (como `pico_micropython_main.py`).
 
 ## Instalación rápida (desde Releases)

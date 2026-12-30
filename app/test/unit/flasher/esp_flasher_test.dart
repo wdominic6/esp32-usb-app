@@ -6,19 +6,23 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketmcu/core/transport/serial_transport.dart';
+import 'package:pocketmcu/core/transport/usb_serial_service.dart';
 import 'package:pocketmcu/features/flasher/protocols/esp32/esp_flasher.dart';
 import 'package:pocketmcu/features/flasher/protocols/esp32/esp_rom_loader.dart';
 import 'package:pocketmcu/features/flasher/protocols/esp32/slip.dart';
+import 'package:usb_serial/usb_serial.dart';
 
-/// Simulador del bootloader ROM del ESP32 para probar el flasheador completo
-/// sin hardware físico.
+/// Simulador del bootloader ROM de la familia ESP32 para probar el flasheador
+/// completo sin hardware físico.
 class FakeEsp32RomTransport implements SerialTransport {
   FakeEsp32RomTransport({
+    this.chip = EspChipInfo.esp32,
     this.respondToSync = true,
     this.corruptMd5 = false,
     this.failFirstBlockOnce = false,
   });
 
+  final EspChipInfo chip;
   final bool respondToSync;
   final bool corruptMd5;
   bool failFirstBlockOnce;
@@ -30,6 +34,8 @@ class FakeEsp32RomTransport implements SerialTransport {
   int currentBaud = 115200;
   int? flashOffset;
   int? expectedBlocks;
+  int? flashDeflBeginPayloadLen;
+  int? flashDeflBeginEncryptArg;
   final BytesBuilder _compressedBuf = BytesBuilder();
   Uint8List? flashedImage;
 
@@ -100,15 +106,40 @@ class FakeEsp32RomTransport implements SerialTransport {
         for (var i = 0; i < 4; i++) {
           _sendResponse(EspCmd.sync, value: 0x20120707);
         }
+      case EspCmd.getSecurityInfo:
+        trace.add('cmd:GET_SECURITY_INFO');
+        if (chip == EspChipInfo.esp32) {
+          // ESP32 clásico no soporta GET_SECURITY_INFO.
+          _sendResponse(EspCmd.getSecurityInfo, status: 1, error: 0x05);
+        } else if (chip == EspChipInfo.esp32s2) {
+          // ESP32-S2 devuelve 12 bytes sin chip_id ni api_version.
+          _sendResponse(EspCmd.getSecurityInfo, extraBody: List.filled(12, 0));
+        } else {
+          final body = Uint8List(20);
+          ByteData.sublistView(body)
+            ..setUint32(12, chip.imageChipId, Endian.little)
+            ..setUint32(16, 1, Endian.little);
+          _sendResponse(EspCmd.getSecurityInfo, extraBody: body);
+        }
       case EspCmd.readReg:
         final addr = ByteData.sublistView(payload).getUint32(0, Endian.little);
         trace.add('cmd:READ_REG:0x${addr.toRadixString(16)}');
-        _sendResponse(
-          EspCmd.readReg,
-          value: addr == EspRomLoader.chipDetectMagicReg
-              ? EspRomLoader.esp32MagicValue
-              : 0,
+        var value = 0;
+        if (addr == EspRomLoader.chipDetectMagicReg) {
+          value = chip.magicValue ?? 0;
+        } else if (addr == chip.rtcSwdConfReg) {
+          value = 0x00000005;
+        }
+        _sendResponse(EspCmd.readReg, value: value);
+      case EspCmd.writeReg:
+        expect(payload.length, 16);
+        final p = ByteData.sublistView(payload);
+        final addr = p.getUint32(0, Endian.little);
+        final val = p.getUint32(4, Endian.little);
+        trace.add(
+          'cmd:WRITE_REG:0x${addr.toRadixString(16)}=0x${val.toRadixString(16)}',
         );
+        _sendResponse(EspCmd.writeReg);
       case EspCmd.spiAttach:
         expect(payload.length, 8);
         trace.add('cmd:SPI_ATTACH');
@@ -126,10 +157,17 @@ class FakeEsp32RomTransport implements SerialTransport {
         _sendResponse(EspCmd.changeBaudrate);
       case EspCmd.flashDeflBegin:
         final p = ByteData.sublistView(payload);
+        flashDeflBeginPayloadLen = payload.length;
+        final expectedLen = chip.flashDeflBeginHasEncryptArg ? 20 : 16;
+        expect(payload.length, expectedLen);
         final writeSize = p.getUint32(0, Endian.little);
         final numBlocks = p.getUint32(4, Endian.little);
         final blockSize = p.getUint32(8, Endian.little);
         final offset = p.getUint32(12, Endian.little);
+        if (chip.flashDeflBeginHasEncryptArg) {
+          flashDeflBeginEncryptArg = p.getUint32(16, Endian.little);
+          expect(flashDeflBeginEncryptArg, 0);
+        }
         expect(blockSize, EspRomLoader.romFlashWriteSize);
         expect(writeSize % blockSize, 0);
         flashOffset = offset;
@@ -202,6 +240,45 @@ void main() {
     });
   });
 
+  group('EspChipInfo & USB-Serial/JTAG helpers', () {
+    test('maps known chip IDs and magic values', () {
+      expect(EspChipInfo.fromChipId(5), EspChipInfo.esp32c3);
+      expect(EspChipInfo.fromChipId(9), EspChipInfo.esp32s3);
+      expect(EspChipInfo.fromChipId(13), EspChipInfo.esp32c6);
+      expect(EspChipInfo.fromChipId(12), EspChipInfo.esp32c2);
+      expect(EspChipInfo.fromChipId(16), EspChipInfo.esp32h2);
+      expect(EspChipInfo.fromChipId(999), isNull);
+
+      expect(EspChipInfo.fromMagicValue(0x00F01D83), EspChipInfo.esp32);
+      expect(EspChipInfo.fromMagicValue(0x000007C6), EspChipInfo.esp32s2);
+      expect(EspChipInfo.fromMagicValue(0xDEADBEEF), isNull);
+
+      final jtagDevice = UsbDevice(
+        '/dev/bus/usb/001/002',
+        0x303A,
+        0x1001,
+        'ESP32-S3',
+        'Espressif',
+        1,
+        '123',
+        1,
+      );
+      final uartDevice = UsbDevice(
+        '/dev/bus/usb/001/003',
+        0x10C4,
+        0xEA60,
+        'CP2102',
+        'SiLabs',
+        2,
+        '456',
+        1,
+      );
+      expect(isEspNativeUsbJtag(jtagDevice), isTrue);
+      expect(isEspNativeUsbJtag(uartDevice), isFalse);
+      expect(isEspNativeUsbJtag(null), isFalse);
+    });
+  });
+
   group('EspFlasher (end-to-end against simulated ESP32 ROM)', () {
     test('flashes compressed firmware, retries bad block, and verifies MD5', () async {
       final fake = FakeEsp32RomTransport(failFirstBlockOnce: true);
@@ -222,14 +299,121 @@ void main() {
       );
 
       expect(fake.flashOffset, 0x10000);
+      expect(fake.flashDeflBeginPayloadLen, 16);
       expect(fake.flashedImage, image);
       expect(fake.currentBaud, 115200); // restaurado al finalizar
       expect(fake.trace, contains('cmd:SYNC'));
+      expect(fake.trace, contains('cmd:GET_SECURITY_INFO'));
       expect(fake.trace, contains('cmd:READ_REG:0x40001000'));
       expect(fake.trace, contains('cmd:SPI_ATTACH'));
       expect(fake.trace, contains('cmd:CHANGE_BAUD:460800'));
       expect(fake.trace, contains('cmd:SPI_FLASH_MD5'));
       expect(stages.last.fraction, 1.0);
+    });
+
+    test(
+        'detects ESP32-S3 via GET_SECURITY_INFO, disables watchdogs, skips baud change, and sends 20-byte FLASH_DEFL_BEGIN on USB-Serial/JTAG',
+        () async {
+      final fake = FakeEsp32RomTransport(chip: EspChipInfo.esp32s3);
+      addTearDown(fake.dispose);
+
+      final image = Uint8List.fromList(List<int>.generate(2048, (i) => i & 0xFF));
+      final stages = <FlashProgress>[];
+
+      await EspFlasher(fake, fastTimings: true, isEn: true).flash(
+        image: image,
+        offset: 0x0,
+        targetBaud: 921600,
+        usbJtagSerial: true,
+        onProgress: stages.add,
+      );
+
+      expect(fake.flashedImage, image);
+      expect(fake.flashDeflBeginPayloadLen, 20);
+      expect(fake.flashDeflBeginEncryptArg, 0);
+      expect(fake.trace, contains('cmd:GET_SECURITY_INFO'));
+      expect(fake.trace, isNot(contains('cmd:CHANGE_BAUD:921600')));
+      expect(fake.trace, isNot(contains('baud:115200')));
+      // Watchdog disable sequence for ESP32-S3.
+      expect(fake.trace, contains('cmd:WRITE_REG:0x600080b0=0x50d83aa1'));
+      expect(fake.trace, contains('cmd:WRITE_REG:0x60008098=0x0'));
+      expect(fake.trace, contains('cmd:WRITE_REG:0x600080b8=0x8f1d312a'));
+      expect(fake.trace, contains('cmd:WRITE_REG:0x600080b4=0x80000005'));
+      expect(stages.any((p) => p.stage.contains('ESP32-S3')), isTrue);
+      // USBJTAGSerialReset starts with rts:false, dtr:false, dtr:true, rts:false, rts:true, dtr:false, rts:true, dtr:false, rts:false.
+      expect(
+        fake.trace.take(9).toList(),
+        [
+          'rts:false',
+          'dtr:false',
+          'dtr:true',
+          'rts:false',
+          'rts:true',
+          'dtr:false',
+          'rts:true',
+          'dtr:false',
+          'rts:false',
+        ],
+      );
+    });
+
+    test('detects ESP32-C3 via GET_SECURITY_INFO and disables C3 watchdogs',
+        () async {
+      final fake = FakeEsp32RomTransport(chip: EspChipInfo.esp32c3);
+      addTearDown(fake.dispose);
+
+      final image = Uint8List.fromList(List<int>.filled(512, 0x42));
+      await EspFlasher(fake, fastTimings: true).flash(
+        image: image,
+        offset: 0x0,
+        usbJtagSerial: true,
+      );
+
+      expect(fake.flashedImage, image);
+      expect(fake.flashDeflBeginPayloadLen, 20);
+      expect(fake.trace, contains('cmd:WRITE_REG:0x600080a8=0x50d83aa1'));
+      expect(fake.trace, contains('cmd:WRITE_REG:0x60008090=0x0'));
+      expect(fake.trace, contains('cmd:WRITE_REG:0x600080b0=0x8f1d312a'));
+      expect(fake.trace, contains('cmd:WRITE_REG:0x600080ac=0x80000005'));
+    });
+
+    test(
+        'detects ESP32-C6 via GET_SECURITY_INFO and uses 20-byte FLASH_DEFL_BEGIN without WDT writes',
+        () async {
+      final fake = FakeEsp32RomTransport(chip: EspChipInfo.esp32c6);
+      addTearDown(fake.dispose);
+
+      final image = Uint8List.fromList(List<int>.filled(512, 0x77));
+      await EspFlasher(fake, fastTimings: true).flash(
+        image: image,
+        offset: 0x0,
+        usbJtagSerial: true,
+      );
+
+      expect(fake.flashedImage, image);
+      expect(fake.flashDeflBeginPayloadLen, 20);
+      expect(fake.trace.where((e) => e.startsWith('cmd:WRITE_REG:')), isEmpty);
+    });
+
+    test(
+        'detects ESP32-S2 via 12-byte GET_SECURITY_INFO fallback to READ_REG magic and uses 20-byte FLASH_DEFL_BEGIN',
+        () async {
+      final fake = FakeEsp32RomTransport(chip: EspChipInfo.esp32s2);
+      addTearDown(fake.dispose);
+
+      final image = Uint8List.fromList(List<int>.filled(256, 0x99));
+      final stages = <FlashProgress>[];
+      await EspFlasher(fake, fastTimings: true).flash(
+        image: image,
+        offset: 0x10000,
+        onProgress: stages.add,
+      );
+
+      expect(fake.flashedImage, image);
+      expect(fake.flashDeflBeginPayloadLen, 20);
+      expect(fake.trace, contains('cmd:GET_SECURITY_INFO'));
+      expect(fake.trace, contains('cmd:READ_REG:0x40001000'));
+      expect(stages.any((p) => p.stage.contains('ESP32-S2')), isTrue);
     });
 
     test('fails with helpful error if MD5 does not match', () async {

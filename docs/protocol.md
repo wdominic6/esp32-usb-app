@@ -64,7 +64,7 @@ Todos los mensajes viajan como líneas UTF-8 terminadas en `\n` (tolera `\r\n` y
 
 | Placa | Formato | Transporte | Protocolo | Implementación |
 |---|---|---|---|---|
-| **ESP32** | `.bin` (`0x10000` app / `0x0` merged) | USB OTG | Bootloader ROM (`SLIP`, `SYNC`, `SPI_ATTACH`, `CHANGE_BAUDRATE`, `FLASH_DEFL`, `MD5`) | `app/lib/features/flasher/protocols/esp32/` |
+| **ESP32 / S2 / S3 / C3 / C6 / C2 / H2** | `.bin` (`0x10000` app / `0x0` merged) | USB OTG (UART y USB-Serial/JTAG `0x303A:0x1001`) | Bootloader ROM (`SLIP`, `SYNC`, `GET_SECURITY_INFO` + respaldo `READ_REG`, WDT disable en S3/C3 USB-JTAG, `SPI_ATTACH`, `FLASH_DEFL` 16/20 B, `MD5`) | `app/lib/features/flasher/protocols/esp32/` |
 | **ESP32** | `.bin` (solo app) | BLE | GATT OTA (ventana `4096 B`, `MD5`) | `app/lib/features/flasher/protocols/esp32/ble_ota_flasher.dart` |
 | **Raspberry Pi Pico / 2** | `.uf2` | USB OTG (SAF) | Validación de bloques UF2 (`RP2040` / `RP2350`) + detección `0x2E8A` + copia a `RPI-RP2` / `RP2350` | `app/lib/features/flasher/protocols/pico/` |
 | **Arduino Uno / Nano** | `.hex` | USB OTG | Parser Intel HEX + **STK500v1** (Optiboot `115200` / Nano antiguo `57600`) con verificación byte a byte | `app/lib/features/flasher/protocols/arduino/` |

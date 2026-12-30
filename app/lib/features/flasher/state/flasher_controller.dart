@@ -271,6 +271,7 @@ class FlasherController extends Notifier<FlasherState> {
         offset: mode.offset,
         targetBaud: baud,
         verifyMd5: verifyMd5,
+        usbJtagSerial: _serial.isEspUsbJtag,
         onProgress: _onProgress,
       );
       _terminal.append(LogDirection.sys, _s.espFlashSuccessLog);

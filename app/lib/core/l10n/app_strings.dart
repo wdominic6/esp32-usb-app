@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/flasher/protocols/arduino/stk500_flasher.dart';
 import '../../features/flasher/protocols/esp32/esp_flasher.dart';
+import '../platform/app_platform_service.dart';
 
 enum AppLanguage {
   es('ES', 'Español'),
@@ -14,12 +17,20 @@ enum AppLanguage {
 
 class AppLanguageNotifier extends Notifier<AppLanguage> {
   @override
-  AppLanguage build() => AppLanguage.es;
+  AppLanguage build() {
+    final saved = ref.read(initialPreferencesProvider).languageCode;
+    return saved == AppLanguage.en.name ? AppLanguage.en : AppLanguage.es;
+  }
 
-  void setLanguage(AppLanguage language) => state = language;
+  void setLanguage(AppLanguage language) {
+    state = language;
+    unawaited(
+      ref.read(appPlatformServiceProvider).setLanguageCode(language.name),
+    );
+  }
 
   void toggle() {
-    state = state == AppLanguage.es ? AppLanguage.en : AppLanguage.es;
+    setLanguage(state == AppLanguage.es ? AppLanguage.en : AppLanguage.es);
   }
 }
 
@@ -285,11 +296,13 @@ class AppStrings {
           'La primera vez debes cargar firmware_merged.bin v1.3.0+ por USB OTG '
           'para instalar la tabla de particiones OTA.';
   String get tipEspUsbRom => isEn
-      ? 'Tip: if your CH340 board does not enter bootloader mode automatically, hold '
-          'the BOOT button while tapping "Flash ESP32" and release it when '
-          'ROM sync appears.'
-      : 'Consejo: si tu placa con CH340 no entra sola al bootloader, mantén '
-          'presionado el botón BOOT al pulsar "Flashear ESP32" y suéltalo cuando '
+      ? 'Tip: supports ESP32 / S2 / S3 / C3 / C6 over UART bridges and native '
+          'USB-Serial/JTAG. If a board does not enter bootloader mode '
+          'automatically, hold BOOT while tapping "Flash ESP32" and release it '
+          'when ROM sync appears.'
+      : 'Consejo: compatible con ESP32 / S2 / S3 / C3 / C6 por puente UART y '
+          'USB-Serial/JTAG nativo. Si una placa no entra sola al bootloader, '
+          'mantén presionado BOOT al pulsar "Flashear ESP32" y suéltalo cuando '
           'aparezca "Sincronizado con el ROM".';
   String get tipPico => isEn
       ? 'Tip: after copying the .uf2 file onto the RPI-RP2 or RP2350 drive, '

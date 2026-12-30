@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../platform/app_platform_service.dart';
 
 /// Semantic color tokens mirrored 1:1 from the Figma "Oscilloscope Precision Lab"
 /// design system (`Color / Dark` and `Color / Light` collections).
@@ -533,14 +537,26 @@ abstract final class LabTheme {
 /// Manages Light / Dark / System theme mode across the entire app.
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.system;
+  ThemeMode build() {
+    final saved = ref.read(initialPreferencesProvider).themeModeName;
+    return switch (saved) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+  }
 
-  void setMode(ThemeMode mode) => state = mode;
+  void setMode(ThemeMode mode) {
+    state = mode;
+    unawaited(
+      ref.read(appPlatformServiceProvider).setThemeModeName(mode.name),
+    );
+  }
 
   void toggleFrom(Brightness activeBrightness) {
-    state = activeBrightness == Brightness.dark
-        ? ThemeMode.light
-        : ThemeMode.dark;
+    setMode(
+      activeBrightness == Brightness.dark ? ThemeMode.light : ThemeMode.dark,
+    );
   }
 }
 

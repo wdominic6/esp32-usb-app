@@ -2,8 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/l10n/app_strings.dart';
-import '../core/models/board_type.dart';
 import '../core/theme/lab_theme.dart';
+import '../core/transport/usb_serial_service.dart';
 import '../core/widgets/lab_widgets.dart';
 import '../features/charts/presentation/charts_page.dart';
 import '../features/connection/presentation/device_picker_sheet.dart';
@@ -22,8 +22,6 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   int _tab = 0;
 
-  static const _bauds = [9600, 57600, 115200, 230400, 460800];
-
   void _openDeviceSheet() {
     ref.read(connectionProvider.notifier).refreshDevices();
     showModalBottomSheet<void>(
@@ -31,7 +29,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (_) => DevicePickerSheet(
-        bauds: _bauds,
+        bauds: SerialService.supportedBauds,
         onOpenFlasher: () => setState(() => _tab = 3),
       ),
     );

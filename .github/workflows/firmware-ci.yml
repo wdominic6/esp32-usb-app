@@ -1,0 +1,138 @@
+name: Firmware CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware-ci.yml'
+  pull_request:
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware-ci.yml'
+  workflow_dispatch:
+
+jobs:
+  arduino:
+    name: Arduino (uno, nano_old)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            firmware/arduino/.pio/libdeps
+          key: ${{ runner.os }}-pio-arduino-${{ hashFiles('firmware/arduino/platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-arduino-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build Arduino firmwares
+        run: pio run -d firmware/arduino -e uno -e nano_old
+
+      - name: Verify Arduino artifacts
+        run: |
+          test -s firmware/arduino/.pio/build/uno/firmware.hex
+          test -s firmware/arduino/.pio/build/nano_old/firmware.hex
+
+  esp32:
+    name: ESP32 (esp32dev)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            firmware/esp32/.pio/libdeps
+          key: ${{ runner.os }}-pio-esp32-${{ hashFiles('firmware/esp32/platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-esp32-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build ESP32 firmware
+        run: pio run -d firmware/esp32 -e esp32dev
+
+      - name: Verify ESP32 artifact
+        run: test -s firmware/esp32/.pio/build/esp32dev/firmware.bin
+
+  pico:
+    name: Raspberry Pi Pico (pico, picow, pico2, pico2w)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            firmware/pico/.pio/libdeps
+          key: ${{ runner.os }}-pio-pico-${{ hashFiles('firmware/pico/platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-pico-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build Pico firmwares
+        run: pio run -d firmware/pico -e pico -e picow -e pico2 -e pico2w
+
+      - name: Verify Pico UF2 artifacts
+        run: |
+          test -s firmware/pico/.pio/build/pico/firmware.uf2
+          test -s firmware/pico/.pio/build/picow/firmware.uf2
+          test -s firmware/pico/.pio/build/pico2/firmware.uf2
+          test -s firmware/pico/.pio/build/pico2w/firmware.uf2
+
+  pico-micropython:
+    name: Pico MicroPython syntax check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Syntax check main.py
+        run: python3 -m py_compile firmware/pico_micropython/main.py

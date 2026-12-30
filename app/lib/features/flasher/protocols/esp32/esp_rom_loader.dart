@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../../core/transport/serial_transport.dart';
+import 'esp_chip.dart';
 import 'slip.dart';
 
 /// Códigos de comando del bootloader ROM del ESP32.
@@ -12,6 +13,7 @@ class EspCmd {
   static const int flashData = 0x03;
   static const int flashEnd = 0x04;
   static const int sync = 0x08;
+  static const int writeReg = 0x09;
   static const int readReg = 0x0A;
   static const int spiSetParams = 0x0B;
   static const int spiAttach = 0x0D;
@@ -20,6 +22,7 @@ class EspCmd {
   static const int flashDeflData = 0x11;
   static const int flashDeflEnd = 0x12;
   static const int spiFlashMd5 = 0x13;
+  static const int getSecurityInfo = 0x14;
 }
 
 class EspLoaderException implements Exception {
@@ -164,27 +167,49 @@ class EspRomLoader {
     return bytes;
   }
 
-  /// Secuencia clásica de `esptool` usando DTR (IO0) y RTS (EN) para entrar
-  /// al bootloader UART del ESP32.
-  Future<void> enterBootloader() async {
-    await transport.setDTR(false);
-    await transport.setRTS(true);
-    await Future<void>.delayed(_delay(100));
-    await transport.setDTR(true);
-    await transport.setRTS(false);
-    await Future<void>.delayed(_delay(50));
-    await transport.setDTR(false);
-    await Future<void>.delayed(_delay(50));
+  /// Secuencia de `esptool` usando DTR (IO0) y RTS (EN) para entrar al
+  /// bootloader ROM (`ClassicReset` o `USBJTAGSerialReset`).
+  Future<void> enterBootloader({bool usbJtagSerial = false}) async {
+    if (usbJtagSerial) {
+      await transport.setRTS(false);
+      await transport.setDTR(false);
+      await Future<void>.delayed(_delay(100));
+      await transport.setDTR(true);
+      await transport.setRTS(false);
+      await Future<void>.delayed(_delay(100));
+      await transport.setRTS(true);
+      await transport.setDTR(false);
+      await transport.setRTS(true);
+      await Future<void>.delayed(_delay(100));
+      await transport.setDTR(false);
+      await transport.setRTS(false);
+      await Future<void>.delayed(_delay(50));
+    } else {
+      await transport.setDTR(false);
+      await transport.setRTS(true);
+      await Future<void>.delayed(_delay(100));
+      await transport.setDTR(true);
+      await transport.setRTS(false);
+      await Future<void>.delayed(_delay(50));
+      await transport.setDTR(false);
+      await Future<void>.delayed(_delay(50));
+    }
     _packetQueue.clear();
     _decoder.reset();
   }
 
   /// Reinicio normal para arrancar el firmware recién cargado.
-  Future<void> hardReset() async {
+  Future<void> hardReset({bool usbJtagSerial = false}) async {
     await transport.setDTR(false);
     await transport.setRTS(true);
-    await Future<void>.delayed(_delay(120));
-    await transport.setRTS(false);
+    if (usbJtagSerial) {
+      await Future<void>.delayed(_delay(200));
+      await transport.setRTS(false);
+      await Future<void>.delayed(_delay(200));
+    } else {
+      await Future<void>.delayed(_delay(120));
+      await transport.setRTS(false);
+    }
   }
 
   /// Envía un comando y espera una respuesta con el mismo opcode.
@@ -313,7 +338,7 @@ class EspRomLoader {
         );
   }
 
-  /// Lee un registro de 32 bits (usado para detectar el chip ESP32).
+  /// Lee un registro de 32 bits (usado para detectar ESP32/ESP32-S2 o SWD).
   Future<int> readReg(int address) async {
     final resp = await checkCommand(
       _t('leer registro', 'read register'),
@@ -321,6 +346,81 @@ class EspRomLoader {
       packUint32s([address]),
     );
     return resp.value;
+  }
+
+  /// Escribe un registro de 32 bits (usado para desactivar/alimentar WDT).
+  Future<void> writeReg(
+    int address,
+    int value, {
+    int mask = 0xFFFFFFFF,
+    int delayUs = 0,
+  }) async {
+    await checkCommand(
+      _t('escribir registro', 'write register'),
+      EspCmd.writeReg,
+      packUint32s([address, value, mask, delayUs]),
+    );
+  }
+
+  /// Consulta `GET_SECURITY_INFO` (`0x14`) para obtener el `chip_id` en chips
+  /// modernos (ESP32-S3, C3, C6, C2, H2). Devuelve `null` en ESP32 clásico o
+  /// ESP32-S2 (respuesta de 12 bytes sin `chip_id`).
+  Future<int?> tryGetChipIdFromSecurityInfo() async {
+    try {
+      final resp = await command(
+        EspCmd.getSecurityInfo,
+        Uint8List(0),
+        timeout: _delay(fastTimings ? 100 : 800),
+      );
+      if (resp.body.length >= 22 && resp.body[20] == 0) {
+        return ByteData.sublistView(resp.body).getUint32(12, Endian.little);
+      }
+      return null;
+    } on EspLoaderException {
+      return null;
+    }
+  }
+
+  /// Detecta la variante de la familia ESP32 usando `GET_SECURITY_INFO` con
+  /// respaldo a `READ_REG(0x40001000)` para ESP32 clásico y ESP32-S2.
+  Future<EspChipDetection> detectChip() async {
+    final chipId = await tryGetChipIdFromSecurityInfo();
+    if (chipId != null) {
+      return EspChipDetection(
+        chip: EspChipInfo.fromChipId(chipId),
+        chipId: chipId,
+      );
+    }
+    final magic = await readReg(chipDetectMagicReg);
+    return EspChipDetection(
+      chip: EspChipInfo.fromMagicValue(magic),
+      magicValue: magic,
+    );
+  }
+
+  /// Desactiva RTC WDT y activa autofeed de SWD cuando se flashea por
+  /// USB-Serial/JTAG en ESP32-S3 / ESP32-C3 (secuencia oficial de `esptool`).
+  Future<void> disableWatchdogs(EspChipInfo chip) async {
+    final wdtProtect = chip.rtcWdtProtectReg;
+    final wdtConfig0 = chip.rtcWdtConfig0Reg;
+    final swdProtect = chip.rtcSwdProtectReg;
+    final swdConf = chip.rtcSwdConfReg;
+    if (!chip.disableWatchdogsOnUsbJtag ||
+        wdtProtect == null ||
+        wdtConfig0 == null ||
+        swdProtect == null ||
+        swdConf == null) {
+      return;
+    }
+
+    await writeReg(wdtProtect, EspChipInfo.rtcWdtWkey);
+    await writeReg(wdtConfig0, 0);
+    await writeReg(wdtProtect, 0);
+
+    await writeReg(swdProtect, EspChipInfo.rtcSwdWkey);
+    final currentSwd = await readReg(swdConf);
+    await writeReg(swdConf, currentSwd | EspChipInfo.rtcSwdAutoFeedEn);
+    await writeReg(swdProtect, 0);
   }
 
   /// Habilita el controlador SPI flash (8 bytes en el ROM del ESP32).
@@ -362,10 +462,14 @@ class EspRomLoader {
   }
 
   /// Inicia una descarga comprimida (zlib) y borra la región en flash.
+  ///
+  /// En ESP32-S2/S3/C3/C6/C2/H2 el ROM (`--no-stub`) espera un 5.º uint32
+  /// (`encrypt = 0`, 20 bytes en total); en ESP32 clásico espera 16 bytes.
   Future<int> flashDeflBegin({
     required int uncompressedSize,
     required int compressedSize,
     required int offset,
+    bool includeEncryptArg = false,
   }) async {
     final numBlocks =
         (compressedSize + romFlashWriteSize - 1) ~/ romFlashWriteSize;
@@ -373,6 +477,10 @@ class EspRomLoader {
         (uncompressedSize + romFlashWriteSize - 1) ~/ romFlashWriteSize;
     // El ROM del ESP32 espera el tamaño sin comprimir redondeado a bloque.
     final writeSize = eraseBlocks * romFlashWriteSize;
+
+    final args = includeEncryptArg
+        ? [writeSize, numBlocks, romFlashWriteSize, offset, 0]
+        : [writeSize, numBlocks, romFlashWriteSize, offset];
 
     // El ROM borra toda la región al recibir este comando: dar timeout amplio.
     final seconds = ((writeSize / (1024 * 1024)) * 40).ceil().clamp(10, 120);
@@ -382,7 +490,7 @@ class EspRomLoader {
         'begin compressed write (flash erase)',
       ),
       EspCmd.flashDeflBegin,
-      packUint32s([writeSize, numBlocks, romFlashWriteSize, offset]),
+      packUint32s(args),
       timeout: Duration(seconds: seconds),
     );
     return numBlocks;

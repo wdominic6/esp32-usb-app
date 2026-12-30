@@ -14,6 +14,10 @@ export '../models/board_type.dart';
 /// VID de Raspberry Pi (RP2040 / RP2350).
 const int raspberryPiVid = 0x2E8A;
 
+/// VID/PID de Espressif USB-Serial/JTAG integrado (ESP32-C3/S3/C6/H2).
+const int espressifVid = 0x303A;
+const int espressifUsbJtagSerialPid = 0x1001;
+
 /// VIDs oficiales de placas Arduino (Uno, Mega, Leonardo, etc.).
 const Set<int> arduinoVids = {0x2341, 0x2A03, 0x1B4F};
 
@@ -48,6 +52,13 @@ BoardType detectBoardType(UsbDevice device) {
   }
   return BoardType.esp32;
 }
+
+/// Returns true when the USB device uses Espressif's internal
+/// USB-Serial/JTAG peripheral (`0x303A:0x1001`).
+bool isEspNativeUsbJtag(UsbDevice? device) =>
+    device != null &&
+    device.vid == espressifVid &&
+    device.pid == espressifUsbJtagSerialPid;
 
 String? knownBridgeLabel(int? vid, {bool isEn = false}) {
   if (vid == 0x303A) {
@@ -115,6 +126,7 @@ class SerialService {
   }
 
   static const int defaultBaud = 115200;
+  static const List<int> supportedBauds = [9600, 57600, 115200, 230400, 460800];
 
   UsbPort? _port;
   UsbDevice? _device;
@@ -135,6 +147,7 @@ class SerialService {
   bool get isConnected => _port != null;
   UsbDevice? get device => _device;
   BoardType get board => _board;
+  bool get isEspUsbJtag => isEspNativeUsbJtag(_device);
 
   SerialTransport? get transport =>
       _port == null ? null : UsbSerialTransport(_port!, _rawController.stream);
@@ -156,7 +169,8 @@ class SerialService {
   }) async {
     await disconnect();
     final board = boardOverride ?? detectBoardType(device);
-    final port = board == BoardType.pico
+    final preferCdc = board == BoardType.pico || device.vid == espressifVid;
+    final port = preferCdc
         ? (await device.create(UsbSerial.CDC) ?? await device.create())
         : await device.create();
     if (port == null) {
@@ -241,8 +255,14 @@ class SerialService {
       case BoardType.esp32:
         await port.setDTR(false);
         await port.setRTS(true);
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        await port.setRTS(false);
+        if (isEspUsbJtag) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          await port.setRTS(false);
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        } else {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await port.setRTS(false);
+        }
     }
   }
 

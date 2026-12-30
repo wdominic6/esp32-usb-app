@@ -9,6 +9,7 @@ import '../flash_progress.dart';
 import 'esp_rom_loader.dart';
 
 export '../flash_progress.dart';
+export 'esp_chip.dart';
 
 enum FlashMode {
   /// Solo el binario de la aplicación (`firmware.bin` en `0x10000`).
@@ -22,8 +23,9 @@ enum FlashMode {
   final int offset;
 }
 
-/// Orquesta el flasheo completo de un `.bin` en un ESP32 clásico usando el
-/// bootloader ROM (`--no-stub`).
+/// Orquesta el flasheo completo de un `.bin` en la familia ESP32
+/// (`ESP32`, `S2`, `S3`, `C3`, `C6`, `C2`, `H2`) usando el bootloader ROM
+/// (`--no-stub`), tanto por puente UART como por USB-Serial/JTAG nativo.
 class EspFlasher {
   EspFlasher(this.transport, {this.fastTimings = false, this.isEn = false});
 
@@ -38,6 +40,7 @@ class EspFlasher {
     required int offset,
     int targetBaud = 460800,
     bool verifyMd5 = true,
+    bool usbJtagSerial = false,
     void Function(FlashProgress progress)? onProgress,
   }) async {
     if (image.isEmpty) {
@@ -58,17 +61,24 @@ class EspFlasher {
       emit(
         0.02,
         _t('Entrando al bootloader…', 'Entering bootloader…'),
-        _t(
-          'Configurando puerto a 115200 baud y enviando secuencia DTR/RTS…',
-          'Setting port to 115200 baud and sending DTR/RTS sequence…',
-        ),
+        usbJtagSerial
+            ? _t(
+                'USB-Serial/JTAG nativo detectado; enviando secuencia de reset…',
+                'Native USB-Serial/JTAG detected; sending reset sequence…',
+              )
+            : _t(
+                'Configurando puerto a 115200 baud y enviando secuencia DTR/RTS…',
+                'Setting port to 115200 baud and sending DTR/RTS sequence…',
+              ),
       );
-      await transport.setBaudRate(115200);
+      if (!usbJtagSerial) {
+        await transport.setBaudRate(115200);
+      }
 
       // Reintenta el auto-reset 2 veces antes de pedir el botón BOOT manual.
       var synced = false;
       for (var round = 1; round <= 2; round++) {
-        await loader.enterBootloader();
+        await loader.enterBootloader(usbJtagSerial: usbJtagSerial);
         try {
           await loader.sync(attempts: 6);
           synced = true;
@@ -103,26 +113,52 @@ class EspFlasher {
         'SYNC OK.',
       );
 
-      final magic = await loader.readReg(EspRomLoader.chipDetectMagicReg);
-      final magicHex = '0x${magic.toRadixString(16).padLeft(8, '0')}';
-      if (magic == EspRomLoader.esp32MagicValue) {
+      final detection = await loader.detectChip();
+      final chipName = detection.displayName;
+      final idLabel = detection.identifierLabel;
+      if (detection.chip != null) {
         emit(
           0.10,
-          _t('ESP32 detectado', 'ESP32 detected'),
+          _t('$chipName detectado', '$chipName detected'),
           _t(
-            'Chip confirmado: ESP32 ($magicHex).',
-            'Confirmed chip: ESP32 ($magicHex).',
+            'Chip confirmado: $chipName ($idLabel).',
+            'Confirmed chip: $chipName ($idLabel).',
           ),
         );
       } else {
         emit(
           0.10,
-          _t('Chip detectado ($magicHex)', 'Chip detected ($magicHex)'),
+          _t('Chip detectado ($idLabel)', 'Chip detected ($idLabel)'),
           _t(
-            'Aviso: registro de chip $magicHex distinto al ESP32 clásico; continuando…',
-            'Notice: chip register $magicHex differs from classic ESP32; continuing…',
+            'Aviso: chip $idLabel no reconocido explícitamente; continuando…',
+            'Notice: chip $idLabel not explicitly listed; continuing…',
           ),
         );
+      }
+
+      if (usbJtagSerial &&
+          detection.chip != null &&
+          detection.chip!.disableWatchdogsOnUsbJtag) {
+        try {
+          await loader.disableWatchdogs(detection.chip!);
+          emit(
+            0.11,
+            _t('Watchdogs ajustados', 'Watchdogs configured'),
+            _t(
+              'RTC WDT desactivado y SWD en autofeed para $chipName (USB-Serial/JTAG).',
+              'RTC WDT disabled and SWD autofeed enabled for $chipName (USB-Serial/JTAG).',
+            ),
+          );
+        } on EspLoaderException catch (e) {
+          emit(
+            0.11,
+            _t('Aviso en watchdogs', 'Watchdog warning'),
+            _t(
+              'No se pudieron ajustar los watchdogs (${e.message}); continuando…',
+              'Could not configure watchdogs (${e.message}); continuing…',
+            ),
+          );
+        }
       }
 
       emit(
@@ -136,7 +172,16 @@ class EspFlasher {
       await loader.spiAttach();
       await loader.spiSetParams();
 
-      if (targetBaud != 115200) {
+      if (usbJtagSerial) {
+        emit(
+          0.17,
+          _t('USB-Serial/JTAG nativo', 'Native USB-Serial/JTAG'),
+          _t(
+            'USB-Serial/JTAG nativo: omitiendo cambio de baudrate.',
+            'Native USB-Serial/JTAG: skipping baud rate change.',
+          ),
+        );
+      } else if (targetBaud != 115200) {
         emit(
           0.15,
           _t(
@@ -196,6 +241,7 @@ class EspFlasher {
         uncompressedSize: image.length,
         compressedSize: compressed.length,
         offset: offset,
+        includeEncryptArg: detection.flashDeflBeginHasEncryptArg,
       );
       emit(
         0.28,
@@ -236,7 +282,7 @@ class EspFlasher {
         emit(
           0.93,
           _t('Verificando MD5…', 'Verifying MD5…'),
-          _t('Calculando MD5 en el ESP32…', 'Computing MD5 on ESP32…'),
+          _t('Calculando MD5 en $chipName…', 'Computing MD5 on $chipName…'),
         );
         final expected = md5.convert(image).toString().toLowerCase();
         final actual = await loader.flashMd5(offset, image.length);
@@ -257,24 +303,30 @@ class EspFlasher {
 
       emit(
         0.99,
-        _t('Reiniciando ESP32…', 'Rebooting ESP32…'),
-        _t(
-          'Volviendo a 115200 baud y reiniciando placa…',
-          'Returning to 115200 baud and rebooting board…',
-        ),
+        _t('Reiniciando $chipName…', 'Rebooting $chipName…'),
+        usbJtagSerial
+            ? _t('Reiniciando placa por USB-Serial/JTAG…', 'Rebooting board via USB-Serial/JTAG…')
+            : _t(
+                'Volviendo a 115200 baud y reiniciando placa…',
+                'Returning to 115200 baud and rebooting board…',
+              ),
       );
-      await transport.setBaudRate(115200);
-      await loader.hardReset();
+      if (!usbJtagSerial) {
+        await transport.setBaudRate(115200);
+      }
+      await loader.hardReset(usbJtagSerial: usbJtagSerial);
       emit(
         1.0,
         _t('¡Flasheo completado!', 'Flashing complete!'),
-        _t('ESP32 reiniciado y listo.', 'ESP32 rebooted and ready.'),
+        _t('$chipName reiniciado y listo.', '$chipName rebooted and ready.'),
       );
     } finally {
       await loader.stopListening();
-      try {
-        await transport.setBaudRate(115200);
-      } catch (_) {}
+      if (!usbJtagSerial) {
+        try {
+          await transport.setBaudRate(115200);
+        } catch (_) {}
+      }
     }
   }
 }

@@ -6,6 +6,7 @@ import 'package:usb_serial/usb_serial.dart';
 
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/models/protocol.dart';
+import '../../../core/platform/app_platform_service.dart';
 import '../../../core/transport/ble_service.dart';
 import '../../../core/transport/ble_uuids.dart';
 import '../../../core/transport/usb_serial_service.dart';
@@ -127,11 +128,20 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
   TerminalController get _terminal => ref.read(terminalProvider.notifier);
   AppStrings get _s => AppStrings(ref.read(appLanguageProvider));
 
+  bool _keepScreenOnActive = false;
+
   /// Broadcast stream of parsed device messages for Charts & Control features.
   Stream<DeviceMessage> get messages => _messagesController.stream;
 
   @override
   DeviceConnectionState build() {
+    final platform = ref.read(appPlatformServiceProvider);
+    final savedBaud = ref.read(initialPreferencesProvider).baudRate;
+    final initialBaud =
+        savedBaud != null && SerialService.supportedBauds.contains(savedBaud)
+            ? savedBaud
+            : SerialService.defaultBaud;
+
     _cancelSubscriptions();
     if (_messagesController.isClosed) {
       _messagesController = StreamController<DeviceMessage>.broadcast();
@@ -177,6 +187,10 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     });
 
     ref.onDispose(() {
+      if (_keepScreenOnActive) {
+        _keepScreenOnActive = false;
+        unawaited(platform.setKeepScreenOn(false));
+      }
       _cancelSubscriptions();
       if (!_messagesController.isClosed) {
         _messagesController.close();
@@ -186,7 +200,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     Future.microtask(() {
       if (ref.mounted) refreshDevices();
     });
-    return const DeviceConnectionState();
+    return DeviceConnectionState(baudRate: initialBaud);
   }
 
   void _cancelSubscriptions() {
@@ -204,6 +218,8 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
   }
 
   void beginFlashing({BoardType? board}) {
+    _keepScreenOnActive = true;
+    unawaited(ref.read(appPlatformServiceProvider).setKeepScreenOn(true));
     state = state.copyWith(
       status: ConnectionStatus.flashing,
       board: board,
@@ -211,6 +227,10 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
   }
 
   void syncAfterFlashing({required bool wasBleOta}) {
+    if (_keepScreenOnActive) {
+      _keepScreenOnActive = false;
+      unawaited(ref.read(appPlatformServiceProvider).setKeepScreenOn(false));
+    }
     if (wasBleOta) {
       final stillConnected = _ble.isConnected;
       state = state.copyWith(
@@ -404,6 +424,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
 
   Future<void> setBaudRate(int baud) async {
     state = state.copyWith(baudRate: baud);
+    unawaited(ref.read(appPlatformServiceProvider).setBaudRate(baud));
     if (_serial.isConnected && !state.isFlashing) {
       await _serial.setBaud(baud);
       _terminal.append(LogDirection.sys, _s.baudChangedLog(baud));
