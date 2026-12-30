@@ -192,7 +192,7 @@ class FlasherController extends Notifier<FlasherState> {
       if (files.isEmpty) return;
       final file = files.first;
       final bytes = await file.readAsBytes();
-      final info = Uf2Parser.inspect(bytes);
+      final info = Uf2Parser.inspect(bytes, isEn: _s.isEn);
       state = state.copyWith(
         uf2FileName: file.name,
         uf2Bytes: bytes,
@@ -212,7 +212,7 @@ class FlasherController extends Notifier<FlasherState> {
       if (files.isEmpty) return;
       final file = files.first;
       final raw = await file.readAsBytes();
-      final parsed = IntelHexParser.parseBytes(raw);
+      final parsed = IntelHexParser.parseBytes(raw, isEn: _s.isEn);
       final suggestedProfile = file.name.toLowerCase().contains('nano_old')
           ? ArduinoFlashProfile.nanoOld
           : state.arduinoProfile;
@@ -265,7 +265,7 @@ class FlasherController extends Notifier<FlasherState> {
     );
 
     try {
-      final flasher = EspFlasher(transport);
+      final flasher = EspFlasher(transport, isEn: _s.isEn);
       await flasher.flash(
         image: image,
         offset: mode.offset,
@@ -300,6 +300,7 @@ class FlasherController extends Notifier<FlasherState> {
       return;
     }
 
+    final isEn = _s.isEn;
     _ble.otaActive = true;
     _connection.beginFlashing(board: BoardType.esp32);
     state = state.copyWith(
@@ -310,8 +311,8 @@ class FlasherController extends Notifier<FlasherState> {
     );
 
     try {
-      final link = await _ble.createOtaLink();
-      final flasher = BleOtaFlasher(link);
+      final link = await _ble.createOtaLink(isEn: isEn);
+      final flasher = BleOtaFlasher(link, isEn: isEn);
       await flasher.flash(image: image, onProgress: _onProgress);
       _terminal.append(LogDirection.sys, _s.bleOtaSuccessLog);
     } on BleOtaException catch (e) {
@@ -369,7 +370,7 @@ class FlasherController extends Notifier<FlasherState> {
     );
 
     try {
-      final flasher = Stk500Flasher(transport);
+      final flasher = Stk500Flasher(transport, isEn: _s.isEn);
       final restoreBaud = ref.read(connectionProvider).baudRate;
       await flasher.flash(
         image: bytes,
@@ -408,6 +409,7 @@ class FlasherController extends Notifier<FlasherState> {
     final data = bytes ?? state.uf2Bytes;
     if (name == null || data == null) return;
 
+    final isEn = _s.isEn;
     _connection.beginFlashing(board: BoardType.pico);
     state = state.copyWith(
       progress: 0.15,
@@ -417,13 +419,13 @@ class FlasherController extends Notifier<FlasherState> {
     );
 
     try {
-      final info = Uf2Parser.inspect(data);
+      final info = Uf2Parser.inspect(data, isEn: isEn);
       state = state.copyWith(
         progress: 0.35,
         stage: _s.uf2SelectDriveStage,
         logs: [
           ...state.logs,
-          _s.uf2ValidLog(info.targetLabel, info.blockCount),
+          _s.uf2ValidLog(info.localizedTargetLabel(isEn: isEn), info.blockCount),
           _s.uf2OpeningPickerLog,
         ],
       );
@@ -431,6 +433,7 @@ class FlasherController extends Notifier<FlasherState> {
       final result = await PicoUf2Flasher.writeUf2ToSelectedFolder(
         fileName: name,
         bytes: data,
+        isEn: isEn,
       );
 
       if (result.cancelled) {

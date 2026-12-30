@@ -26,12 +26,14 @@ class IntelHexImage {
 
 /// Parser de archivos Intel HEX (`.hex`) generados por Arduino IDE / PlatformIO.
 class IntelHexParser {
-  static IntelHexImage parseBytes(Uint8List raw) {
+  static IntelHexImage parseBytes(Uint8List raw, {bool isEn = false}) {
     final text = utf8.decode(raw, allowMalformed: false);
-    return parseString(text);
+    return parseString(text, isEn: isEn);
   }
 
-  static IntelHexImage parseString(String text) {
+  static IntelHexImage parseString(String text, {bool isEn = false}) {
+    String t(String es, String en) => isEn ? en : es;
+
     final lines = const LineSplitter().convert(text);
     var upperAddress = 0;
     var seenEof = false;
@@ -45,14 +47,20 @@ class IntelHexParser {
       if (line.isEmpty) continue;
       if (!line.startsWith(':')) {
         throw IntelHexException(
-          'Línea ${lineIndex + 1} inválida: un archivo .hex debe empezar con ":".',
+          t(
+            'Línea ${lineIndex + 1} inválida: un archivo .hex debe empezar con ":".',
+            'Invalid line ${lineIndex + 1}: a .hex file must start with ":".',
+          ),
         );
       }
 
       final hex = line.substring(1);
       if (hex.length < 10 || hex.length.isOdd) {
         throw IntelHexException(
-          'Línea ${lineIndex + 1} truncada o con longitud impar.',
+          t(
+            'Línea ${lineIndex + 1} truncada o con longitud impar.',
+            'Line ${lineIndex + 1} is truncated or has odd length.',
+          ),
         );
       }
 
@@ -62,7 +70,10 @@ class IntelHexParser {
         final v = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
         if (v == null) {
           throw IntelHexException(
-            'Línea ${lineIndex + 1} contiene caracteres hexadecimales inválidos.',
+            t(
+              'Línea ${lineIndex + 1} contiene caracteres hexadecimales inválidos.',
+              'Line ${lineIndex + 1} contains invalid hex characters.',
+            ),
           );
         }
         record[i] = v;
@@ -71,14 +82,20 @@ class IntelHexParser {
 
       if ((sum & 0xFF) != 0) {
         throw IntelHexException(
-          'Checksum Intel HEX inválido en línea ${lineIndex + 1}.',
+          t(
+            'Checksum Intel HEX inválido en línea ${lineIndex + 1}.',
+            'Invalid Intel HEX checksum at line ${lineIndex + 1}.',
+          ),
         );
       }
 
       final byteCount = record[0];
       if (record.length != byteCount + 5) {
         throw IntelHexException(
-          'Longitud declarada ($byteCount) no coincide en línea ${lineIndex + 1}.',
+          t(
+            'Longitud declarada ($byteCount) no coincide en línea ${lineIndex + 1}.',
+            'Declared length ($byteCount) mismatch at line ${lineIndex + 1}.',
+          ),
         );
       }
 
@@ -99,14 +116,20 @@ class IntelHexParser {
         case 0x02: // Extended Segment Address
           if (byteCount != 2) {
             throw IntelHexException(
-              'Registro tipo 02 inválido en línea ${lineIndex + 1}.',
+              t(
+                'Registro tipo 02 inválido en línea ${lineIndex + 1}.',
+                'Invalid record type 02 at line ${lineIndex + 1}.',
+              ),
             );
           }
           upperAddress = ((data[0] << 8) | data[1]) << 4;
         case 0x04: // Extended Linear Address
           if (byteCount != 2) {
             throw IntelHexException(
-              'Registro tipo 04 inválido en línea ${lineIndex + 1}.',
+              t(
+                'Registro tipo 04 inválido en línea ${lineIndex + 1}.',
+                'Invalid record type 04 at line ${lineIndex + 1}.',
+              ),
             );
           }
           upperAddress = ((data[0] << 8) | data[1]) << 16;
@@ -115,7 +138,10 @@ class IntelHexParser {
           break;
         default:
           throw IntelHexException(
-            'Tipo de registro Intel HEX no soportado (0x${recordType.toRadixString(16)}) en línea ${lineIndex + 1}.',
+            t(
+              'Tipo de registro Intel HEX no soportado (0x${recordType.toRadixString(16)}) en línea ${lineIndex + 1}.',
+              'Unsupported Intel HEX record type (0x${recordType.toRadixString(16)}) at line ${lineIndex + 1}.',
+            ),
           );
       }
 
@@ -124,11 +150,19 @@ class IntelHexParser {
 
     if (!seenEof) {
       throw IntelHexException(
-        'El archivo .hex está incompleto (falta registro EOF :00000001FF).',
+        t(
+          'El archivo .hex está incompleto (falta registro EOF :00000001FF).',
+          'The .hex file is incomplete (missing EOF record :00000001FF).',
+        ),
       );
     }
     if (segments.isEmpty || minAddr < 0) {
-      throw IntelHexException('El archivo .hex no contiene datos de programa.');
+      throw IntelHexException(
+        t(
+          'El archivo .hex no contiene datos de programa.',
+          'The .hex file contains no program data.',
+        ),
+      );
     }
 
     // Para AVR normalmente comienza en 0x0000; si empieza arriba, rellenar desde 0x0

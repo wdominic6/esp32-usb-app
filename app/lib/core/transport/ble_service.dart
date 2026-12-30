@@ -113,16 +113,24 @@ class BleService {
   }
 
   /// Comprueba permisos y que Bluetooth esté encendido.
-  Future<void> ensureReady() async {
+  Future<void> ensureReady({bool isEn = false}) async {
     try {
       await UniversalBle.requestPermissions();
     } catch (e) {
-      throw StateError('No se otorgaron los permisos de Bluetooth: $e');
+      throw StateError(
+        isEn
+            ? 'Bluetooth permissions were not granted: $e'
+            : 'No se otorgaron los permisos de Bluetooth: $e',
+      );
     }
 
     var availability = await UniversalBle.getBluetoothAvailabilityState();
     if (availability == AvailabilityState.unsupported) {
-      throw StateError('Este dispositivo no soporta Bluetooth Low Energy (BLE).');
+      throw StateError(
+        isEn
+            ? 'This device does not support Bluetooth Low Energy (BLE).'
+            : 'Este dispositivo no soporta Bluetooth Low Energy (BLE).',
+      );
     }
     if (availability == AvailabilityState.poweredOff && Platform.isAndroid) {
       try {
@@ -131,14 +139,19 @@ class BleService {
       availability = await UniversalBle.getBluetoothAvailabilityState();
     }
     if (availability != AvailabilityState.poweredOn) {
-      throw StateError('Activa Bluetooth en el teléfono para buscar dispositivos.');
+      throw StateError(
+        isEn
+            ? 'Turn on Bluetooth on your phone to scan for devices.'
+            : 'Activa Bluetooth en el teléfono para buscar dispositivos.',
+      );
     }
   }
 
   Future<void> startScan({
     Duration timeout = const Duration(seconds: 12),
+    bool isEn = false,
   }) async {
-    await ensureReady();
+    await ensureReady(isEn: isEn);
     await stopScan();
 
     _discovered.clear();
@@ -220,7 +233,7 @@ class BleService {
     }
   }
 
-  Future<BleConnectInfo> connect(BleDevice device) async {
+  Future<BleConnectInfo> connect(BleDevice device, {bool isEn = false}) async {
     await stopScan();
     await disconnect();
 
@@ -295,8 +308,11 @@ class BleService {
         await device.disconnect();
       } catch (_) {}
       throw StateError(
-        'Este dispositivo BLE no expone un servicio UART compatible '
-        '(Nordic UART / NUS o HM-10 FFE0/FFE1).',
+        isEn
+            ? 'This BLE device does not expose a compatible UART service '
+                '(Nordic UART / NUS or HM-10 FFE0/FFE1).'
+            : 'Este dispositivo BLE no expone un servicio UART compatible '
+                '(Nordic UART / NUS o HM-10 FFE0/FFE1).',
       );
     }
 
@@ -349,9 +365,11 @@ class BleService {
   ///
   /// Respeta las propiedades de la característica RX: usa `withResponse: true`
   /// cuando está disponible (necesario para `BLEServiceUART` en Pico W / 2 W).
-  Future<void> send(String text) async {
+  Future<void> send(String text, {bool isEn = false}) async {
     final rx = _rxChar;
-    if (rx == null) throw StateError('BLE no conectado');
+    if (rx == null) {
+      throw StateError(isEn ? 'BLE not connected' : 'BLE no conectado');
+    }
     final bytes = Uint8List.fromList(utf8.encode(text));
     final withResponse = rx.properties.contains(CharacteristicProperty.write);
     final chunkSize = min(max(_mtu - 3, 20), 200);
@@ -363,12 +381,14 @@ class BleService {
   }
 
   /// Suscribe a `OTA_CTRL` y devuelve un enlace listo para [BleOtaFlasher].
-  Future<BleOtaLink> createOtaLink() async {
+  Future<BleOtaLink> createOtaLink({bool isEn = false}) async {
     final ctrl = _otaCtrlChar;
     final data = _otaDataChar;
     if (ctrl == null || data == null) {
       throw BleOtaException(
-        'Este dispositivo BLE no expone el servicio OTA de ESP32.',
+        isEn
+            ? 'This BLE device does not expose the ESP32 OTA service.'
+            : 'Este dispositivo BLE no expone el servicio OTA de ESP32.',
       );
     }
     await ctrl.notifications.subscribe();

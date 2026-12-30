@@ -225,7 +225,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ? Icons.system_update_alt
                     : Icons.cable,
                 message: state.bootselDevice != null
-                    ? s.bootselBanner(state.bootselDevice!.chipLabel)
+                    ? s.bootselBanner(
+                        state.bootselDevice!.localizedChipLabel(isEn: s.isEn),
+                      )
                     : (state.statusMessage ?? s.connectPromptBanner),
                 actionLabel:
                     state.bootselDevice != null ? s.goToFlash : s.connect,

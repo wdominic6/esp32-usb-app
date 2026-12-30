@@ -46,12 +46,15 @@ class EspResponse {
 ///
 /// Referencia: https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/serial-protocol.html
 class EspRomLoader {
-  EspRomLoader(this.transport, {this.fastTimings = false});
+  EspRomLoader(this.transport, {this.fastTimings = false, this.isEn = false});
 
   final SerialTransport transport;
 
   /// En tests unitarios reduce las esperas de DTR/RTS para ejecutar rápido.
   final bool fastTimings;
+  final bool isEn;
+
+  String _t(String es, String en) => isEn ? en : es;
 
   /// Tamaño de bloque de escritura aceptado por el ROM del ESP32 (1024 bytes).
   static const int romFlashWriteSize = 0x400;
@@ -75,6 +78,28 @@ class EspRomLoader {
     0x0C: 'Error Adler32 en deflate',
     0x0D: 'Parámetro deflate inválido',
   };
+
+  static const Map<int, String> romErrorsEn = {
+    0x01: 'Invalid parameter',
+    0x02: 'Out of ROM memory',
+    0x05: 'Invalid message format',
+    0x06: 'Incorrect result',
+    0x07: 'Checksum error',
+    0x08: 'Flash write error',
+    0x09: 'Flash read error (SPI)',
+    0x0B: 'Deflate decompression error',
+    0x0C: 'Deflate Adler32 error',
+    0x0D: 'Invalid deflate parameter',
+  };
+
+  String _romErrorDetail(int errorCode) {
+    final map = isEn ? romErrorsEn : romErrors;
+    return map[errorCode] ??
+        _t(
+          'código 0x${errorCode.toRadixString(16)}',
+          'code 0x${errorCode.toRadixString(16)}',
+        );
+  }
 
   final SlipDecoder _decoder = SlipDecoder();
   final Queue<Uint8List> _packetQueue = Queue<Uint8List>();
@@ -179,14 +204,20 @@ class EspRomLoader {
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) {
         throw EspLoaderException(
-          'Tiempo agotado esperando respuesta al comando 0x${op.toRadixString(16)}',
+          _t(
+            'Tiempo agotado esperando respuesta al comando 0x${op.toRadixString(16)}',
+            'Timed out waiting for response to command 0x${op.toRadixString(16)}',
+          ),
         );
       }
 
       final raw = await _nextPacket(remaining);
       if (raw == null) {
         throw EspLoaderException(
-          'Tiempo agotado esperando respuesta al comando 0x${op.toRadixString(16)}',
+          _t(
+            'Tiempo agotado esperando respuesta al comando 0x${op.toRadixString(16)}',
+            'Timed out waiting for response to command 0x${op.toRadixString(16)}',
+          ),
         );
       }
       if (raw.length < 8) continue;
@@ -226,15 +257,22 @@ class EspRomLoader {
     // Comprobar >= respDataLen + 2 cubre tanto ROM (4 bytes) como stub (2 bytes).
     if (resp.body.length < respDataLen + 2) {
       throw EspLoaderException(
-        'Respuesta incompleta en "$description" (${resp.body.length} bytes)',
+        _t(
+          'Respuesta incompleta en "$description" (${resp.body.length} bytes)',
+          'Incomplete response in "$description" (${resp.body.length} bytes)',
+        ),
       );
     }
     final status = resp.body[respDataLen];
     final errorCode = resp.body[respDataLen + 1];
     if (status != 0) {
-      final detail = romErrors[errorCode] ??
-          'código 0x${errorCode.toRadixString(16)}';
-      throw EspLoaderException('Fallo en "$description": $detail');
+      final detail = _romErrorDetail(errorCode);
+      throw EspLoaderException(
+        _t(
+          'Fallo en "$description": $detail',
+          'Failed during "$description": $detail',
+        ),
+      );
     }
     return resp;
   }
@@ -267,13 +305,18 @@ class EspRomLoader {
       }
     }
     throw lastError ??
-        EspLoaderException('No respondió a SYNC en el bootloader.');
+        EspLoaderException(
+          _t(
+            'No respondió a SYNC en el bootloader.',
+            'No response to bootloader SYNC.',
+          ),
+        );
   }
 
   /// Lee un registro de 32 bits (usado para detectar el chip ESP32).
   Future<int> readReg(int address) async {
     final resp = await checkCommand(
-      'leer registro',
+      _t('leer registro', 'read register'),
       EspCmd.readReg,
       packUint32s([address]),
     );
@@ -283,7 +326,7 @@ class EspRomLoader {
   /// Habilita el controlador SPI flash (8 bytes en el ROM del ESP32).
   Future<void> spiAttach() async {
     await checkCommand(
-      'conectar SPI flash',
+      _t('conectar SPI flash', 'attach SPI flash'),
       EspCmd.spiAttach,
       packUint32s([0, 0]),
     );
@@ -292,7 +335,7 @@ class EspRomLoader {
   /// Configura parámetros estándar de la flash SPI (4 MB por defecto).
   Future<void> spiSetParams({int totalSizeBytes = 4 * 1024 * 1024}) async {
     await checkCommand(
-      'configurar parámetros SPI',
+      _t('configurar parámetros SPI', 'configure SPI parameters'),
       EspCmd.spiSetParams,
       packUint32s([
         0, // id
@@ -308,7 +351,7 @@ class EspRomLoader {
   /// Cambia el baud rate en el ROM (el segundo parámetro debe ser 0 para ROM).
   Future<void> changeBaud(int newBaud) async {
     await checkCommand(
-      'cambiar velocidad a $newBaud',
+      _t('cambiar velocidad a $newBaud', 'change baud rate to $newBaud'),
       EspCmd.changeBaudrate,
       packUint32s([newBaud, 0]),
     );
@@ -334,7 +377,10 @@ class EspRomLoader {
     // El ROM borra toda la región al recibir este comando: dar timeout amplio.
     final seconds = ((writeSize / (1024 * 1024)) * 40).ceil().clamp(10, 120);
     await checkCommand(
-      'iniciar escritura comprimida (borrado flash)',
+      _t(
+        'iniciar escritura comprimida (borrado flash)',
+        'begin compressed write (flash erase)',
+      ),
       EspCmd.flashDeflBegin,
       packUint32s([writeSize, numBlocks, romFlashWriteSize, offset]),
       timeout: Duration(seconds: seconds),
@@ -358,7 +404,7 @@ class EspRomLoader {
     for (var attempt = 0; attempt < maxRetries; attempt++) {
       try {
         await checkCommand(
-          'escribir bloque #$seq',
+          _t('escribir bloque #$seq', 'write block #$seq'),
           EspCmd.flashDeflData,
           payload,
           checksum: csum,
@@ -377,7 +423,7 @@ class EspRomLoader {
   Future<String> flashMd5(int offset, int size) async {
     final seconds = ((size / (1024 * 1024)) * 12).ceil().clamp(8, 60);
     final resp = await checkCommand(
-      'verificar MD5 en flash',
+      _t('verificar MD5 en flash', 'verify MD5 in flash'),
       EspCmd.spiFlashMd5,
       packUint32s([offset, size, 0, 0]),
       respDataLen: 32,

@@ -14,6 +14,11 @@ app/android/.kotlin/
 app/android/build/
 app/android/local.properties
 
+# Android signing secrets
+app/android/key.properties
+**/*.jks
+**/*.keystore
+
 # Release APKs (built and attached by GitHub Actions on release)
 releases/*.apk
 *.apk

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketmcu/core/transport/serial_transport.dart';
 import 'package:pocketmcu/features/flasher/protocols/arduino/intel_hex.dart';
 import 'package:pocketmcu/features/flasher/protocols/arduino/stk500_flasher.dart';
+import 'package:pocketmcu/features/flasher/protocols/flash_progress.dart';
 
 /// Simulador del bootloader Optiboot / STK500v1 (ATmega328P) para pruebas
 /// completas sin hardware físico.
@@ -156,7 +157,7 @@ void main() {
 
   group('Stk500Flasher (end-to-end against simulated Optiboot)', () {
     test('flashes and verifies compiled Arduino Uno .hex image', () async {
-      final hexFile = File('../arduino_firmware/.pio/build/uno/firmware.hex');
+      final hexFile = File('../releases/firmware/arduino_uno_firmware.hex');
       final image = hexFile.existsSync()
           ? IntelHexParser.parseBytes(hexFile.readAsBytesSync()).bytes
           : Uint8List.fromList(List<int>.generate(600, (i) => (i * 19) & 0xFF));
@@ -214,6 +215,50 @@ void main() {
             (e) => e.message,
             'message',
             contains('57600'),
+          ),
+        ),
+      );
+    });
+
+    test('emits English stage and verification/parse errors when isEn is true',
+        () async {
+      expect(
+        () => IntelHexParser.parseString(
+          ':040000000102030400\n:00000001FF\n',
+          isEn: true,
+        ),
+        throwsA(
+          isA<IntelHexException>().having(
+            (e) => e.message,
+            'message',
+            contains('Invalid Intel HEX checksum'),
+          ),
+        ),
+      );
+
+      final fakeOk = FakeOptibootTransport();
+      addTearDown(fakeOk.dispose);
+      final stages = <FlashProgress>[];
+      await Stk500Flasher(fakeOk, fastTimings: true, isEn: true).flash(
+        image: Uint8List.fromList(List<int>.filled(128, 0x5A)),
+        profile: ArduinoFlashProfile.unoOrNanoNew,
+        onProgress: stages.add,
+      );
+      expect(stages.last.stage, 'Arduino flashed!');
+
+      final fakeBad = FakeOptibootTransport(corruptReadByte: true);
+      addTearDown(fakeBad.dispose);
+      await expectLater(
+        Stk500Flasher(fakeBad, fastTimings: true, isEn: true).flash(
+          image: Uint8List.fromList(List<int>.filled(128, 0x42)),
+          profile: ArduinoFlashProfile.nanoOld,
+          verify: true,
+        ),
+        throwsA(
+          isA<Stk500Exception>().having(
+            (e) => e.message,
+            'message',
+            contains('Verification failed'),
           ),
         ),
       );

@@ -9,28 +9,34 @@ import '../flash_progress.dart';
 enum ArduinoFlashProfile {
   unoOrNanoNew(
     'Uno / Nano nuevo (115200)',
+    'Uno / New Nano (115200)',
     baud: 115200,
     pageSize: 128,
     maxFlashBytes: 32256,
   ),
   nanoOld(
     'Nano antiguo (57600)',
+    'Old Nano (57600)',
     baud: 57600,
     pageSize: 128,
     maxFlashBytes: 30720,
   );
 
   const ArduinoFlashProfile(
-    this.label, {
+    this.label,
+    this.labelEn, {
     required this.baud,
     required this.pageSize,
     required this.maxFlashBytes,
   });
 
   final String label;
+  final String labelEn;
   final int baud;
   final int pageSize;
   final int maxFlashBytes;
+
+  String localizedLabel({required bool isEn}) => isEn ? labelEn : label;
 }
 
 class Stk500Exception implements Exception {
@@ -60,10 +66,13 @@ class Stk500Cmd {
 
 /// Flasheador STK500v1 para Arduino Uno y Arduino Nano (ATmega328P).
 class Stk500Flasher {
-  Stk500Flasher(this.transport, {this.fastTimings = false});
+  Stk500Flasher(this.transport, {this.fastTimings = false, this.isEn = false});
 
   final SerialTransport transport;
   final bool fastTimings;
+  final bool isEn;
+
+  String _t(String es, String en) => isEn ? en : es;
 
   static const Map<String, String> knownSignatures = {
     '1e950f': 'ATmega328P (Arduino Uno / Nano)',
@@ -111,8 +120,12 @@ class Stk500Flasher {
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) {
         throw Stk500Exception(
-          'Tiempo agotado esperando respuesta del bootloader STK500 '
-          '($offset/$count bytes).',
+          _t(
+            'Tiempo agotado esperando respuesta del bootloader STK500 '
+            '($offset/$count bytes).',
+            'Timed out waiting for STK500 bootloader response '
+            '($offset/$count bytes).',
+          ),
         );
       }
 
@@ -123,8 +136,12 @@ class Stk500Flasher {
       } on TimeoutException {
         if (identical(_rxWaiter, waiter)) _rxWaiter = null;
         throw Stk500Exception(
-          'Tiempo agotado esperando respuesta del bootloader STK500 '
-          '($offset/$count bytes).',
+          _t(
+            'Tiempo agotado esperando respuesta del bootloader STK500 '
+            '($offset/$count bytes).',
+            'Timed out waiting for STK500 bootloader response '
+            '($offset/$count bytes).',
+          ),
         );
       }
     }
@@ -138,8 +155,12 @@ class Stk500Flasher {
     );
     if (resp[0] != Stk500Cmd.respInSync || resp[1] != Stk500Cmd.respOk) {
       throw Stk500Exception(
-        'Respuesta inesperada en "$step": '
-        '0x${resp[0].toRadixString(16)} 0x${resp[1].toRadixString(16)}',
+        _t(
+          'Respuesta inesperada en "$step": '
+          '0x${resp[0].toRadixString(16)} 0x${resp[1].toRadixString(16)}',
+          'Unexpected response in "$step": '
+          '0x${resp[0].toRadixString(16)} 0x${resp[1].toRadixString(16)}',
+        ),
       );
     }
   }
@@ -174,7 +195,10 @@ class Stk500Flasher {
         await Future<void>.delayed(_delay(40));
       }
     }
-    throw lastErr ?? Stk500Exception('Sin respuesta a STK_GET_SYNC.');
+    throw lastErr ??
+        Stk500Exception(
+          _t('Sin respuesta a STK_GET_SYNC.', 'No response to STK_GET_SYNC.'),
+        );
   }
 
   Future<String> _readSignature() async {
@@ -186,7 +210,12 @@ class Stk500Flasher {
       Duration(milliseconds: fastTimings ? 150 : 1000),
     );
     if (resp[0] != Stk500Cmd.respInSync || resp[4] != Stk500Cmd.respOk) {
-      throw Stk500Exception('Error leyendo firma del chip AVR.');
+      throw Stk500Exception(
+        _t(
+          'Error leyendo firma del chip AVR.',
+          'Error reading AVR chip signature.',
+        ),
+      );
     }
     return resp
         .sublist(1, 4)
@@ -238,7 +267,12 @@ class Stk500Flasher {
     );
     if (resp[0] != Stk500Cmd.respInSync ||
         resp[length + 1] != Stk500Cmd.respOk) {
-      throw Stk500Exception('Error leyendo página de flash durante verificación.');
+      throw Stk500Exception(
+        _t(
+          'Error leyendo página de flash durante verificación.',
+          'Error reading flash page during verification.',
+        ),
+      );
     }
     return Uint8List.sublistView(resp, 1, 1 + length);
   }
@@ -252,12 +286,22 @@ class Stk500Flasher {
     void Function(FlashProgress progress)? onProgress,
   }) async {
     if (image.isEmpty) {
-      throw Stk500Exception('La imagen del firmware está vacía.');
+      throw Stk500Exception(
+        _t(
+          'La imagen del firmware está vacía.',
+          'The firmware image is empty.',
+        ),
+      );
     }
     if (startAddress + image.length > profile.maxFlashBytes) {
+      final profileLabel = profile.localizedLabel(isEn: isEn);
       throw Stk500Exception(
-        'El firmware (${image.length} bytes) supera el límite de '
-        '${profile.maxFlashBytes} bytes para ${profile.label}.',
+        _t(
+          'El firmware (${image.length} bytes) supera el límite de '
+          '${profile.maxFlashBytes} bytes para $profileLabel.',
+          'Firmware (${image.length} bytes) exceeds the '
+          '${profile.maxFlashBytes}-byte limit for $profileLabel.',
+        ),
       );
     }
 
@@ -271,8 +315,14 @@ class Stk500Flasher {
     try {
       emit(
         0.04,
-        'Reiniciando Arduino (${profile.baud} baud)…',
-        'Configurando ${profile.baud} baud y enviando pulso DTR de reset…',
+        _t(
+          'Reiniciando Arduino (${profile.baud} baud)…',
+          'Resetting Arduino (${profile.baud} baud)…',
+        ),
+        _t(
+          'Configurando ${profile.baud} baud y enviando pulso DTR de reset…',
+          'Setting ${profile.baud} baud and sending DTR reset pulse…',
+        ),
       );
       await transport.setBaudRate(profile.baud);
 
@@ -286,23 +336,43 @@ class Stk500Flasher {
         } on Stk500Exception {
           emit(
             0.08,
-            'Reintentando sincronización ($round/2)…',
-            'Sin respuesta a STK_GET_SYNC (intento $round/2).',
+            _t(
+              'Reintentando sincronización ($round/2)…',
+              'Retrying sync ($round/2)…',
+            ),
+            _t(
+              'Sin respuesta a STK_GET_SYNC (intento $round/2).',
+              'No response to STK_GET_SYNC (attempt $round/2).',
+            ),
           );
         }
       }
       if (!synced) {
         throw Stk500Exception(
-          'No respondió el bootloader del Arduino a ${profile.baud} baud. '
-          'Prueba cambiar entre "Uno / Nano nuevo (115200)" y "Nano antiguo (57600)", '
-          'o pulsa RESET justo antes de tocar Flashear.',
+          _t(
+            'No respondió el bootloader del Arduino a ${profile.baud} baud. '
+            'Prueba cambiar entre "Uno / Nano nuevo (115200)" y "Nano antiguo (57600)", '
+            'o pulsa RESET justo antes de tocar Flashear.',
+            'Arduino bootloader did not respond at ${profile.baud} baud. '
+            'Try switching between "Uno / New Nano (115200)" and "Old Nano (57600)", '
+            'or press RESET right before tapping Flash.',
+          ),
         );
       }
-      emit(0.12, 'Bootloader sincronizado', 'STK500v1 SYNC OK.');
+      emit(
+        0.12,
+        _t('Bootloader sincronizado', 'Bootloader synced'),
+        'STK500v1 SYNC OK.',
+      );
 
       final sig = await _readSignature();
-      final chip = knownSignatures[sig] ?? 'AVR desconocido (0x$sig)';
-      emit(0.16, 'Chip detectado: $chip', 'Firma AVR: 0x$sig ($chip).');
+      final chip = knownSignatures[sig] ??
+          _t('AVR desconocido (0x$sig)', 'Unknown AVR (0x$sig)');
+      emit(
+        0.16,
+        _t('Chip detectado: $chip', 'Chip detected: $chip'),
+        _t('Firma AVR: 0x$sig ($chip).', 'AVR signature: 0x$sig ($chip).'),
+      );
 
       await transport.write(
         Uint8List.fromList([Stk500Cmd.enterProgmode, Stk500Cmd.syncCrcEop]),
@@ -313,8 +383,11 @@ class Stk500Flasher {
       final totalPages = (image.length + pageSize - 1) ~/ pageSize;
       emit(
         0.20,
-        'Escribiendo $totalPages páginas…',
-        'Escribiendo ${image.length} bytes en $totalPages páginas de $pageSize B…',
+        _t('Escribiendo $totalPages páginas…', 'Writing $totalPages pages…'),
+        _t(
+          'Escribiendo ${image.length} bytes en $totalPages páginas de $pageSize B…',
+          'Writing ${image.length} bytes across $totalPages pages of $pageSize B…',
+        ),
       );
 
       for (var p = 0; p < totalPages; p++) {
@@ -331,13 +404,28 @@ class Stk500Flasher {
         final shouldLog = p == 0 || (p + 1) % 32 == 0 || p + 1 == totalPages;
         emit(
           pct,
-          'Escribiendo página ${p + 1}/$totalPages',
-          shouldLog ? 'Escritura ${p + 1}/$totalPages OK' : null,
+          _t(
+            'Escribiendo página ${p + 1}/$totalPages',
+            'Writing page ${p + 1}/$totalPages',
+          ),
+          shouldLog
+              ? _t(
+                  'Escritura ${p + 1}/$totalPages OK',
+                  'Write ${p + 1}/$totalPages OK',
+                )
+              : null,
         );
       }
 
       if (verify) {
-        emit(0.72, 'Verificando flash…', 'Leyendo flash para verificar bytes…');
+        emit(
+          0.72,
+          _t('Verificando flash…', 'Verifying flash…'),
+          _t(
+            'Leyendo flash para verificar bytes…',
+            'Reading flash to verify bytes…',
+          ),
+        );
         for (var p = 0; p < totalPages; p++) {
           final offset = p * pageSize;
           final chunkLen = min(pageSize, image.length - offset);
@@ -347,16 +435,31 @@ class Stk500Flasher {
             if (readBack[i] != image[offset + i]) {
               final addr = startAddress + offset + i;
               throw Stk500Exception(
-                'Verificación falló en 0x${addr.toRadixString(16)}: '
-                'esperado 0x${image[offset + i].toRadixString(16)}, '
-                'leído 0x${readBack[i].toRadixString(16)}.',
+                _t(
+                  'Verificación falló en 0x${addr.toRadixString(16)}: '
+                  'esperado 0x${image[offset + i].toRadixString(16)}, '
+                  'leído 0x${readBack[i].toRadixString(16)}.',
+                  'Verification failed at 0x${addr.toRadixString(16)}: '
+                  'expected 0x${image[offset + i].toRadixString(16)}, '
+                  'read 0x${readBack[i].toRadixString(16)}.',
+                ),
               );
             }
           }
           final pct = 0.72 + 0.24 * ((p + 1) / totalPages);
-          emit(pct, 'Verificando página ${p + 1}/$totalPages');
+          emit(
+            pct,
+            _t(
+              'Verificando página ${p + 1}/$totalPages',
+              'Verifying page ${p + 1}/$totalPages',
+            ),
+          );
         }
-        emit(0.96, 'Flash verificada', 'Verificación byte a byte OK.');
+        emit(
+          0.96,
+          _t('Flash verificada', 'Flash verified'),
+          _t('Verificación byte a byte OK.', 'Byte-by-byte verification OK.'),
+        );
       }
 
       await transport.write(
@@ -364,7 +467,11 @@ class Stk500Flasher {
       );
       await _expectInSyncOk('STK_LEAVE_PROGMODE');
       await transport.setBaudRate(restoreBaud);
-      emit(1.0, '¡Arduino flasheado!', 'Sketch cargado y ejecutándose.');
+      emit(
+        1.0,
+        _t('¡Arduino flasheado!', 'Arduino flashed!'),
+        _t('Sketch cargado y ejecutándose.', 'Sketch uploaded and running.'),
+      );
     } finally {
       await _stopListening();
       try {

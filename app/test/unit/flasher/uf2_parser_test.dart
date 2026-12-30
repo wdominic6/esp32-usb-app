@@ -60,5 +60,34 @@ void main() {
         throwsA(isA<Uf2Exception>()),
       );
     });
+
+    test('localizes unknown family labels and errors with isEn', () {
+      expect(
+        () => Uf2Parser.inspect(Uint8List(100), isEn: true),
+        throwsA(
+          isA<Uf2Exception>().having(
+            (e) => e.message,
+            'message',
+            contains('Not a valid UF2 file'),
+          ),
+        ),
+      );
+
+      final unknown = _makeUf2Block(
+        blockNo: 0,
+        totalBlocks: 1,
+        familyId: 0x12345678,
+      );
+      final info = Uf2Parser.inspect(unknown, isEn: true);
+      expect(info.isRaspberryPiPico, isFalse);
+      expect(
+        info.localizedTargetLabel(isEn: true),
+        'Unknown family (0x12345678)',
+      );
+      expect(
+        info.localizedTargetLabel(isEn: false),
+        'Familia desconocida (0x12345678)',
+      );
+    });
   });
 }

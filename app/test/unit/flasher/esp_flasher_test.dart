@@ -269,5 +269,34 @@ void main() {
         ),
       );
     });
+
+    test('emits English stage and MD5 mismatch error when isEn is true',
+        () async {
+      final fakeOk = FakeEsp32RomTransport();
+      addTearDown(fakeOk.dispose);
+      final stages = <FlashProgress>[];
+      final image = Uint8List.fromList(List<int>.filled(128, 0x33));
+
+      await EspFlasher(fakeOk, fastTimings: true, isEn: true).flash(
+        image: image,
+        offset: 0x10000,
+        onProgress: stages.add,
+      );
+      expect(stages.last.stage, 'Flashing complete!');
+
+      final fakeBadMd5 = FakeEsp32RomTransport(corruptMd5: true);
+      addTearDown(fakeBadMd5.dispose);
+      await expectLater(
+        EspFlasher(fakeBadMd5, fastTimings: true, isEn: true)
+            .flash(image: image, offset: 0x10000),
+        throwsA(
+          isA<EspLoaderException>().having(
+            (e) => e.message,
+            'message',
+            contains('MD5 mismatch'),
+          ),
+        ),
+      );
+    });
   });
 }

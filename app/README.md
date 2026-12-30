@@ -44,3 +44,9 @@ flutter build apk --release --split-per-abi
 ```
 
 Los APKs resultantes se generan en `build/app/outputs/flutter-apk/` (`app-arm64-v8a-release.apk` y `app-armeabi-v7a-release.apk`) y no se versionan en git; al publicar un Release, GitHub Actions los compila y adjunta automáticamente.
+
+## Firma de release (Android)
+
+- **Local:** copia `android/key.properties.example` a `android/key.properties` y apunta a tu `.jks`/`.keystore`. Si no existe, Gradle usa automáticamente la firma `debug` para pruebas locales.
+- **CI / Releases:** `.github/workflows/attach-release-assets.yml` lee los secretos `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` (y los elimina al terminar el job).
+- **Idioma en protocolos:** todos los parsers, transportes y flasheadores aceptan el flag opcional `isEn` (por defecto `false` = español) para localizar también etapas, logs y errores cuando la app está en inglés.

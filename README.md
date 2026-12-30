@@ -46,11 +46,11 @@ pocketmcu/
 
 - Los **APKs** ya no se versionan dentro de git para mantener el repositorio ligero.
 - Cada `push` / `pull_request` sobre `app/**` ejecuta `.github/workflows/ci.yml` (`flutter analyze` + `flutter test` + verificación de imports `material_ui`).
-- Al publicar un Release (o ejecutar `workflow_dispatch`), `.github/workflows/attach-release-assets.yml` compila `pocketmcu-arm64.apk` y `pocketmcu-armeabi-v7a.apk` y los adjunta junto con `releases/firmware/*` y `firmware/pico_micropython/main.py` (como `pico_micropython_main.py`).
+- Al publicar un Release (o ejecutar `workflow_dispatch`), `.github/workflows/attach-release-assets.yml` compila `pocketmcu-arm64.apk` y `pocketmcu-armeabi-v7a.apk` firmados con el keystore persistente (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) y los adjunta junto con `releases/firmware/*` y `firmware/pico_micropython/main.py` (como `pico_micropython_main.py`).
 
 ## Instalación rápida (desde Releases)
 1. En **Releases → Assets**, descarga e instala **`pocketmcu-arm64.apk`** (recomendado para la mayoría de teléfonos Android modernos) o **`pocketmcu-armeabi-v7a.apk`** (teléfonos antiguos de 32 bits).
-   > **Si actualizas desde `v1.4.0` o anterior:** como el `applicationId` cambió a `com.wdominic.pocketmcu`, Android instalará **PocketMCU** como app nueva. Desinstala la versión anterior una sola vez y vuelve a conceder los permisos USB/BLE.
+   > **Si actualizas desde `v1.6.0` o anterior:** como el `applicationId` cambió a `com.wdominic.pocketmcu` en `v1.5.0` y las compilaciones anteriores usaban firma `debug`, desinstala la versión anterior una última vez antes de instalar la próxima release firmada con certificado persistente. Las actualizaciones posteriores sí se instalarán encima sin desinstalar.
 2. **ESP32:**
    - **Primera carga (USB OTG):** descarga `firmware_merged.bin` → **Flashear → ESP32 (.bin) → USB OTG (ROM)** en modo **Imagen completa (`0x0`)**.
    - **Siguientes cargas sin cables (BLE OTA):** conecta el ESP32 desde la pestaña **BLE (Sin cables)**, ve a **Flashear → ESP32 (.bin) → BLE OTA**, elige `firmware.bin` *(no `firmware_merged.bin`)* y pulsa **Flashear por BLE OTA**.

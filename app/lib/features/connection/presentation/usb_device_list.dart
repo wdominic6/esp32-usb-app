@@ -113,7 +113,7 @@ class UsbDeviceList extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        state.bootselDevice!.chipLabel,
+                        state.bootselDevice!.localizedChipLabel(isEn: s.isEn),
                         style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 11,
@@ -210,7 +210,7 @@ class UsbDeviceList extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              describeDevice(device),
+                              describeDevice(device, isEn: s.isEn),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

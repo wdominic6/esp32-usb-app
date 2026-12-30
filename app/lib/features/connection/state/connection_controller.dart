@@ -244,7 +244,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     if (!ref.mounted) return;
     try {
       final list = await _serial.listDevices();
-      final bootsel = await PicoUf2Flasher.detectBootselDevice();
+      final bootsel = await PicoUf2Flasher.detectBootselDevice(isEn: _s.isEn);
       if (!ref.mounted) return;
       state = state.copyWith(
         devices: list,
@@ -260,7 +260,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
 
   Future<void> startBleScan() async {
     try {
-      await _ble.startScan();
+      await _ble.startScan(isEn: _s.isEn);
     } catch (e) {
       state = state.copyWith(statusMessage: 'BLE: $e');
       _terminal.append(LogDirection.err, _s.bleScanError(e));
@@ -274,13 +274,15 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     int? baud,
     BoardType? boardOverride,
   }) async {
+    final isEn = _s.isEn;
     final targetBaud = baud ?? state.baudRate;
     final detectedBoard = boardOverride ?? detectBoardType(device);
+    final devLabel = describeDevice(device, isEn: isEn);
     state = state.copyWith(
       status: ConnectionStatus.connecting,
       board: detectedBoard,
       baudRate: targetBaud,
-      statusMessage: _s.usbConnecting(describeDevice(device)),
+      statusMessage: _s.usbConnecting(devLabel),
     );
     try {
       await _ble.disconnect();
@@ -288,6 +290,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
         device,
         baud: targetBaud,
         boardOverride: detectedBoard,
+        isEn: isEn,
       );
       state = state.copyWith(
         status: ConnectionStatus.connected,
@@ -298,25 +301,25 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
         clearBleProfile: true,
         bleHasOta: false,
         bleMtu: 23,
-        statusMessage: _s.usbConnected(describeDevice(device)),
+        statusMessage: _s.usbConnected(devLabel),
       );
       _terminal.append(
         LogDirection.sys,
         _s.usbConnectedLog(
-          describeDevice(device),
+          devLabel,
           detectedBoard.label,
           targetBaud,
         ),
       );
       try {
-        await _serial.send(Commands.hello());
+        await _serial.send(Commands.hello(), isEn: isEn);
       } catch (_) {}
       // En Arduino Uno/Nano, abrir el puerto puede reiniciar Optiboot (~1.5 s).
       if (detectedBoard == BoardType.arduino) {
         Future<void>.delayed(const Duration(milliseconds: 1800), () async {
           if (_serial.isConnected && !state.isFlashing) {
             try {
-              await _serial.send(Commands.hello());
+              await _serial.send(Commands.hello(), isEn: _s.isEn);
             } catch (_) {}
           }
         });
@@ -336,6 +339,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     BleDevice device, {
     BoardType? boardOverride,
   }) async {
+    final isEn = _s.isEn;
     final label = device.name ?? device.rawName ?? device.deviceId;
     state = state.copyWith(
       status: ConnectionStatus.connecting,
@@ -343,7 +347,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     );
     try {
       await _serial.disconnect();
-      final info = await _ble.connect(device);
+      final info = await _ble.connect(device, isEn: isEn);
       final targetBoard = boardOverride ?? info.inferredBoard;
       state = state.copyWith(
         status: ConnectionStatus.connected,
@@ -366,7 +370,7 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
         ),
       );
       try {
-        await _ble.send(Commands.hello());
+        await _ble.send(Commands.hello(), isEn: isEn);
       } catch (_) {}
     } catch (e) {
       state = state.copyWith(
@@ -411,9 +415,9 @@ class ConnectionController extends Notifier<DeviceConnectionState> {
     final payload = appendNewline ? '$text\n' : text;
     try {
       if (state.transport == ConnectionTransport.ble) {
-        await _ble.send(payload);
+        await _ble.send(payload, isEn: _s.isEn);
       } else {
-        await _serial.send(payload);
+        await _serial.send(payload, isEn: _s.isEn);
       }
       _terminal.append(LogDirection.tx, text);
     } catch (e) {

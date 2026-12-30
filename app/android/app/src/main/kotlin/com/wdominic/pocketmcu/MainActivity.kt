@@ -23,27 +23,42 @@ class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingFileName: String? = null
     private var pendingBytes: ByteArray? = null
+    private var pendingIsEn: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
+                val isEn = call.argument<Boolean>("isEn") == true
                 when (call.method) {
-                    "detectBootsel" -> result.success(detectBootselDevice())
+                    "detectBootsel" -> result.success(detectBootselDevice(isEn))
                     "writeUf2ToTree" -> {
                         val fileName = call.argument<String>("fileName") ?: "firmware.uf2"
                         val bytes = call.argument<ByteArray>("bytes")
                         if (bytes == null || bytes.isEmpty()) {
-                            result.error("INVALID_ARGS", "Archivo UF2 vacío.", null)
+                            result.error(
+                                "INVALID_ARGS",
+                                if (isEn) "Empty UF2 file." else "Archivo UF2 vacío.",
+                                null
+                            )
                             return@setMethodCallHandler
                         }
                         if (pendingResult != null) {
-                            result.error("BUSY", "Ya hay un selector de carpeta abierto.", null)
+                            result.error(
+                                "BUSY",
+                                if (isEn) {
+                                    "A folder picker is already open."
+                                } else {
+                                    "Ya hay un selector de carpeta abierto."
+                                },
+                                null
+                            )
                             return@setMethodCallHandler
                         }
                         pendingResult = result
                         pendingFileName = fileName
                         pendingBytes = bytes
+                        pendingIsEn = isEn
 
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                             addFlags(
@@ -59,15 +74,23 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun detectBootselDevice(): Map<String, Any?>? {
+    private fun detectBootselDevice(isEn: Boolean): Map<String, Any?>? {
         val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return null
         for (device in usbManager.deviceList.values) {
             if (device.vendorId == RPI_VID &&
                 (device.productId == RP2040_BOOTSEL_PID || device.productId == RP2350_BOOTSEL_PID)
             ) {
                 val chipLabel = when (device.productId) {
-                    RP2040_BOOTSEL_PID -> "RP2040 (Pico / Pico W) — unidad RPI-RP2"
-                    RP2350_BOOTSEL_PID -> "RP2350 (Pico 2 / 2 W) — unidad RP2350"
+                    RP2040_BOOTSEL_PID -> if (isEn) {
+                        "RP2040 (Pico / Pico W) — RPI-RP2 drive"
+                    } else {
+                        "RP2040 (Pico / Pico W) — unidad RPI-RP2"
+                    }
+                    RP2350_BOOTSEL_PID -> if (isEn) {
+                        "RP2350 (Pico 2 / 2 W) — RP2350 drive"
+                    } else {
+                        "RP2350 (Pico 2 / 2 W) — unidad RP2350"
+                    }
                     else -> "Raspberry Pi Pico BOOTSEL"
                 }
                 return mapOf(
@@ -90,9 +113,11 @@ class MainActivity : FlutterActivity() {
         val result = pendingResult
         val fileName = pendingFileName ?: "firmware.uf2"
         val bytes = pendingBytes
+        val isEn = pendingIsEn
         pendingResult = null
         pendingFileName = null
         pendingBytes = null
+        pendingIsEn = false
 
         if (result == null) return
         val treeUri: Uri? = if (resultCode == Activity.RESULT_OK) data?.data else null
@@ -102,7 +127,7 @@ class MainActivity : FlutterActivity() {
         }
 
         Thread {
-            writeUf2OnBackground(treeUri, fileName, bytes, result)
+            writeUf2OnBackground(treeUri, fileName, bytes, isEn, result)
         }.start()
     }
 
@@ -110,6 +135,7 @@ class MainActivity : FlutterActivity() {
         treeUri: Uri,
         fileName: String,
         bytes: ByteArray,
+        isEn: Boolean,
         result: MethodChannel.Result
     ) {
         try {
@@ -123,14 +149,25 @@ class MainActivity : FlutterActivity() {
                 "application/octet-stream",
                 safeName
             ) ?: throw IOException(
-                "No se pudo crear el archivo en la carpeta seleccionada. " +
-                    "Asegúrate de seleccionar la unidad RPI-RP2 o RP2350."
+                if (isEn) {
+                    "Could not create file in the selected folder. " +
+                        "Make sure to select the RPI-RP2 or RP2350 drive."
+                } else {
+                    "No se pudo crear el archivo en la carpeta seleccionada. " +
+                        "Asegúrate de seleccionar la unidad RPI-RP2 o RP2350."
+                }
             )
 
             var written = 0
             var autoRebooted = false
             val stream = contentResolver.openOutputStream(createdUri, "w")
-                ?: throw IOException("No se pudo abrir el flujo de escritura.")
+                ?: throw IOException(
+                    if (isEn) {
+                        "Could not open output stream."
+                    } else {
+                        "No se pudo abrir el flujo de escritura."
+                    }
+                )
 
             try {
                 val chunkSize = 16 * 1024
@@ -167,7 +204,11 @@ class MainActivity : FlutterActivity() {
             }
         } catch (e: Exception) {
             runOnUiThread {
-                result.error("UF2_WRITE_FAILED", e.message ?: "Error escribiendo UF2", null)
+                result.error(
+                    "UF2_WRITE_FAILED",
+                    e.message ?: if (isEn) "Error writing UF2" else "Error escribiendo UF2",
+                    null
+                )
             }
         }
     }

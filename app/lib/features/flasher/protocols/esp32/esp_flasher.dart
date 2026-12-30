@@ -25,10 +25,13 @@ enum FlashMode {
 /// Orquesta el flasheo completo de un `.bin` en un ESP32 clásico usando el
 /// bootloader ROM (`--no-stub`).
 class EspFlasher {
-  EspFlasher(this.transport, {this.fastTimings = false});
+  EspFlasher(this.transport, {this.fastTimings = false, this.isEn = false});
 
   final SerialTransport transport;
   final bool fastTimings;
+  final bool isEn;
+
+  String _t(String es, String en) => isEn ? en : es;
 
   Future<void> flash({
     required Uint8List image,
@@ -38,10 +41,13 @@ class EspFlasher {
     void Function(FlashProgress progress)? onProgress,
   }) async {
     if (image.isEmpty) {
-      throw EspLoaderException('El archivo de firmware está vacío.');
+      throw EspLoaderException(
+        _t('El archivo de firmware está vacío.', 'The firmware file is empty.'),
+      );
     }
 
-    final loader = EspRomLoader(transport, fastTimings: fastTimings);
+    final loader =
+        EspRomLoader(transport, fastTimings: fastTimings, isEn: isEn);
     void emit(double fraction, String stage, [String? log]) {
       onProgress?.call(
         FlashProgress(fraction: fraction, stage: stage, logLine: log),
@@ -49,8 +55,14 @@ class EspFlasher {
     }
 
     try {
-      emit(0.02, 'Entrando al bootloader…',
-          'Configurando puerto a 115200 baud y enviando secuencia DTR/RTS…');
+      emit(
+        0.02,
+        _t('Entrando al bootloader…', 'Entering bootloader…'),
+        _t(
+          'Configurando puerto a 115200 baud y enviando secuencia DTR/RTS…',
+          'Setting port to 115200 baud and sending DTR/RTS sequence…',
+        ),
+      );
       await transport.setBaudRate(115200);
 
       // Reintenta el auto-reset 2 veces antes de pedir el botón BOOT manual.
@@ -62,59 +74,122 @@ class EspFlasher {
           synced = true;
           break;
         } on EspLoaderException {
-          emit(0.04, 'Reintentando sincronización ($round/2)…',
-              'Sin respuesta a SYNC (intento $round/2).');
+          emit(
+            0.04,
+            _t(
+              'Reintentando sincronización ($round/2)…',
+              'Retrying sync ($round/2)…',
+            ),
+            _t(
+              'Sin respuesta a SYNC (intento $round/2).',
+              'No response to SYNC (attempt $round/2).',
+            ),
+          );
         }
       }
       if (!synced) {
         throw EspLoaderException(
-          'El ESP32 no entró al bootloader. Mantén presionado el botón BOOT '
-          'en la placa, pulsa Flashear y suéltalo cuando avance.',
+          _t(
+            'El ESP32 no entró al bootloader. Mantén presionado el botón BOOT '
+            'en la placa, pulsa Flashear y suéltalo cuando avance.',
+            'ESP32 did not enter bootloader mode. Hold down the BOOT button '
+            'on the board, tap Flash, and release it once progress starts.',
+          ),
         );
       }
-      emit(0.08, 'Sincronizado con el ROM', 'SYNC OK.');
+      emit(
+        0.08,
+        _t('Sincronizado con el ROM', 'Synced with ROM'),
+        'SYNC OK.',
+      );
 
       final magic = await loader.readReg(EspRomLoader.chipDetectMagicReg);
       final magicHex = '0x${magic.toRadixString(16).padLeft(8, '0')}';
       if (magic == EspRomLoader.esp32MagicValue) {
-        emit(0.10, 'ESP32 detectado', 'Chip confirmado: ESP32 ($magicHex).');
+        emit(
+          0.10,
+          _t('ESP32 detectado', 'ESP32 detected'),
+          _t(
+            'Chip confirmado: ESP32 ($magicHex).',
+            'Confirmed chip: ESP32 ($magicHex).',
+          ),
+        );
       } else {
         emit(
           0.10,
-          'Chip detectado ($magicHex)',
-          'Aviso: registro de chip $magicHex distinto al ESP32 clásico; continuando…',
+          _t('Chip detectado ($magicHex)', 'Chip detected ($magicHex)'),
+          _t(
+            'Aviso: registro de chip $magicHex distinto al ESP32 clásico; continuando…',
+            'Notice: chip register $magicHex differs from classic ESP32; continuing…',
+          ),
         );
       }
 
-      emit(0.12, 'Configurando flash SPI…', 'Enviando SPI_ATTACH y SPI_SET_PARAMS.');
+      emit(
+        0.12,
+        _t('Configurando flash SPI…', 'Configuring SPI flash…'),
+        _t(
+          'Enviando SPI_ATTACH y SPI_SET_PARAMS.',
+          'Sending SPI_ATTACH and SPI_SET_PARAMS.',
+        ),
+      );
       await loader.spiAttach();
       await loader.spiSetParams();
 
       if (targetBaud != 115200) {
-        emit(0.15, 'Subiendo velocidad a $targetBaud baud…',
-            'Cambiando baud rate a $targetBaud…');
+        emit(
+          0.15,
+          _t(
+            'Subiendo velocidad a $targetBaud baud…',
+            'Increasing baud rate to $targetBaud…',
+          ),
+          _t(
+            'Cambiando baud rate a $targetBaud…',
+            'Changing baud rate to $targetBaud…',
+          ),
+        );
         try {
           await loader.changeBaud(targetBaud);
-          emit(0.17, 'Velocidad $targetBaud baud', 'Baud rate cambiado a $targetBaud.');
+          emit(
+            0.17,
+            _t('Velocidad $targetBaud baud', 'Speed $targetBaud baud'),
+            _t(
+              'Baud rate cambiado a $targetBaud.',
+              'Baud rate changed to $targetBaud.',
+            ),
+          );
         } on EspLoaderException catch (e) {
           emit(
             0.17,
-            'Usando 115200 baud',
-            'No se pudo subir a $targetBaud (${e.message}); continuando a 115200.',
+            _t('Usando 115200 baud', 'Using 115200 baud'),
+            _t(
+              'No se pudo subir a $targetBaud (${e.message}); continuando a 115200.',
+              'Could not switch to $targetBaud (${e.message}); continuing at 115200.',
+            ),
           );
           await transport.setBaudRate(115200);
         }
       }
 
-      emit(0.20, 'Comprimiendo firmware…',
-          'Comprimiendo ${image.length} bytes con zlib…');
+      emit(
+        0.20,
+        _t('Comprimiendo firmware…', 'Compressing firmware…'),
+        _t(
+          'Comprimiendo ${image.length} bytes con zlib…',
+          'Compressing ${image.length} bytes with zlib…',
+        ),
+      );
       final compressed = Uint8List.fromList(ZLibEncoder(level: 6).convert(image));
       final ratio = (100 * compressed.length / image.length).toStringAsFixed(0);
       emit(
         0.22,
-        'Borrando flash…',
-        'Comprimido a ${compressed.length} bytes ($ratio%). '
-            'Borrando región en 0x${offset.toRadixString(16)}…',
+        _t('Borrando flash…', 'Erasing flash…'),
+        _t(
+          'Comprimido a ${compressed.length} bytes ($ratio%). '
+          'Borrando región en 0x${offset.toRadixString(16)}…',
+          'Compressed to ${compressed.length} bytes ($ratio%). '
+          'Erasing region at 0x${offset.toRadixString(16)}…',
+        ),
       );
 
       final numBlocks = await loader.flashDeflBegin(
@@ -122,8 +197,14 @@ class EspFlasher {
         compressedSize: compressed.length,
         offset: offset,
       );
-      emit(0.28, 'Escribiendo ($numBlocks bloques)…',
-          'Borrado completo. Enviando $numBlocks bloques de 1 KB…');
+      emit(
+        0.28,
+        _t('Escribiendo ($numBlocks bloques)…', 'Writing ($numBlocks blocks)…'),
+        _t(
+          'Borrado completo. Enviando $numBlocks bloques de 1 KB…',
+          'Erase complete. Sending $numBlocks 1 KB blocks…',
+        ),
+      );
 
       const blockSize = EspRomLoader.romFlashWriteSize;
       for (var seq = 0; seq < numBlocks; seq++) {
@@ -136,29 +217,59 @@ class EspFlasher {
         final shouldLog = seq == 0 || (seq + 1) % 32 == 0 || seq + 1 == numBlocks;
         emit(
           pct,
-          'Escribiendo ${seq + 1}/$numBlocks (${(100 * (seq + 1) / numBlocks).round()}%)',
-          shouldLog ? 'Bloque ${seq + 1}/$numBlocks OK' : null,
+          _t(
+            'Escribiendo ${seq + 1}/$numBlocks (${(100 * (seq + 1) / numBlocks).round()}%)',
+            'Writing ${seq + 1}/$numBlocks (${(100 * (seq + 1) / numBlocks).round()}%)',
+          ),
+          shouldLog
+              ? _t(
+                  'Bloque ${seq + 1}/$numBlocks OK',
+                  'Block ${seq + 1}/$numBlocks OK',
+                )
+              : null,
         );
       }
 
       // Nota: en el ROM del ESP32 NO se envía FLASH_DEFL_END antes de MD5
       // porque FLASH_DEFL_END sale del bootloader ROM.
       if (verifyMd5) {
-        emit(0.93, 'Verificando MD5…', 'Calculando MD5 en el ESP32…');
+        emit(
+          0.93,
+          _t('Verificando MD5…', 'Verifying MD5…'),
+          _t('Calculando MD5 en el ESP32…', 'Computing MD5 on ESP32…'),
+        );
         final expected = md5.convert(image).toString().toLowerCase();
         final actual = await loader.flashMd5(offset, image.length);
         if (actual != expected) {
           throw EspLoaderException(
-            'MD5 no coincide.\nEsperado: $expected\nEn flash: $actual',
+            _t(
+              'MD5 no coincide.\nEsperado: $expected\nEn flash: $actual',
+              'MD5 mismatch.\nExpected: $expected\nIn flash: $actual',
+            ),
           );
         }
-        emit(0.97, 'MD5 verificado', 'MD5 correcto: $actual');
+        emit(
+          0.97,
+          _t('MD5 verificado', 'MD5 verified'),
+          _t('MD5 correcto: $actual', 'MD5 match: $actual'),
+        );
       }
 
-      emit(0.99, 'Reiniciando ESP32…', 'Volviendo a 115200 baud y reiniciando placa…');
+      emit(
+        0.99,
+        _t('Reiniciando ESP32…', 'Rebooting ESP32…'),
+        _t(
+          'Volviendo a 115200 baud y reiniciando placa…',
+          'Returning to 115200 baud and rebooting board…',
+        ),
+      );
       await transport.setBaudRate(115200);
       await loader.hardReset();
-      emit(1.0, '¡Flasheo completado!', 'ESP32 reiniciado y listo.');
+      emit(
+        1.0,
+        _t('¡Flasheo completado!', 'Flashing complete!'),
+        _t('ESP32 reiniciado y listo.', 'ESP32 rebooted and ready.'),
+      );
     } finally {
       await loader.stopListening();
       try {

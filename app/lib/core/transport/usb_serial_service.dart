@@ -49,9 +49,17 @@ BoardType detectBoardType(UsbDevice device) {
   return BoardType.esp32;
 }
 
-String describeDevice(UsbDevice d) {
-  final bridge = knownBridges[d.vid];
-  final name = d.productName ?? bridge ?? 'Dispositivo USB';
+String? knownBridgeLabel(int? vid, {bool isEn = false}) {
+  if (vid == 0x303A) {
+    return isEn ? 'Espressif (Native USB)' : 'Espressif (USB nativo)';
+  }
+  return knownBridges[vid];
+}
+
+String describeDevice(UsbDevice d, {bool isEn = false}) {
+  final bridge = knownBridgeLabel(d.vid, isEn: isEn);
+  final fallback = isEn ? 'USB Device' : 'Dispositivo USB';
+  final name = d.productName ?? bridge ?? fallback;
   final ids =
       '${(d.vid ?? 0).toRadixString(16).padLeft(4, '0')}:${(d.pid ?? 0).toRadixString(16).padLeft(4, '0')}';
   return '$name ($ids)';
@@ -144,6 +152,7 @@ class SerialService {
     UsbDevice device, {
     int baud = defaultBaud,
     BoardType? boardOverride,
+    bool isEn = false,
   }) async {
     await disconnect();
     final board = boardOverride ?? detectBoardType(device);
@@ -151,12 +160,19 @@ class SerialService {
         ? (await device.create(UsbSerial.CDC) ?? await device.create())
         : await device.create();
     if (port == null) {
-      throw StateError('No hay driver para este dispositivo USB.');
+      throw StateError(
+        isEn
+            ? 'No driver available for this USB device.'
+            : 'No hay driver para este dispositivo USB.',
+      );
     }
     final opened = await port.open();
     if (!opened) {
       throw StateError(
-          'No se pudo abrir el puerto (¿aceptaste el permiso USB?).');
+        isEn
+            ? 'Could not open port (did you grant USB permission?).'
+            : 'No se pudo abrir el puerto (¿aceptaste el permiso USB?).',
+      );
     }
 
     await port.setPortParameters(
@@ -191,15 +207,19 @@ class SerialService {
     }
   }
 
-  Future<void> send(String text) async {
+  Future<void> send(String text, {bool isEn = false}) async {
     final port = _port;
-    if (port == null) throw StateError('No conectado');
+    if (port == null) {
+      throw StateError(isEn ? 'Not connected' : 'No conectado');
+    }
     await port.write(Uint8List.fromList(utf8.encode(text)));
   }
 
-  Future<void> sendBytes(Uint8List bytes) async {
+  Future<void> sendBytes(Uint8List bytes, {bool isEn = false}) async {
     final port = _port;
-    if (port == null) throw StateError('No conectado');
+    if (port == null) {
+      throw StateError(isEn ? 'Not connected' : 'No conectado');
+    }
     await port.write(bytes);
   }
 

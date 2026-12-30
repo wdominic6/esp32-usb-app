@@ -59,7 +59,7 @@ class PicoFlashSection extends ConsumerWidget {
                       flash.uf2Info!.isRaspberryPiPico ? lab.usb : lab.warning,
                   fileName: flash.uf2FileName!,
                   subtitle: s.uf2Summary(
-                    flash.uf2Info!.targetLabel,
+                    flash.uf2Info!.localizedTargetLabel(isEn: s.isEn),
                     flash.uf2Info!.blockCount,
                     (flash.uf2Bytes!.length / 1024).toStringAsFixed(1),
                   ),
@@ -123,7 +123,9 @@ class PicoFlashSection extends ConsumerWidget {
                 LabCalloutBanner(
                   tone: LabTone.success,
                   icon: Icons.check_circle,
-                  message: s.picoBootselDetected(bootsel.chipLabel),
+                  message: s.picoBootselDetected(
+                    bootsel.localizedChipLabel(isEn: s.isEn),
+                  ),
                 )
               else
                 Text(

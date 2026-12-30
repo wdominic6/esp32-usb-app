@@ -50,8 +50,28 @@ jobs:
           flutter analyze
           flutter test
 
+      - name: Configure Android release keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/pocketmcu-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set; falling back to ephemeral debug signing."
+            echo "path=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build split release APKs
         working-directory: app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release --split-per-abi
 
       - name: Stage and upload release assets
@@ -66,3 +86,9 @@ jobs:
           cp releases/firmware/* /tmp/release-assets/
           cp firmware/pico_micropython/main.py /tmp/release-assets/pico_micropython_main.py
           gh release upload "$TAG" /tmp/release-assets/* --clobber
+
+      - name: Clean up release keystore
+        if: always() && steps.keystore.outputs.path != ''
+        env:
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.path }}
+        run: rm -f "$KEYSTORE_FILE"

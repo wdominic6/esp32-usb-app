@@ -122,7 +122,16 @@ static void bleNotifyText(BLECharacteristic &chr, const char *data, size_t len) 
 }
 
 static void notifyOtaJson(const char *json) {
-  bleNotifyText(otaCtrlChr, json, strlen(json));
+  if (!json) return;
+  size_t len = strlen(json);
+  if (len == 0) return;
+  if (json[len - 1] == '\n') {
+    bleNotifyText(otaCtrlChr, json, len);
+    return;
+  }
+  String line(json);
+  line += '\n';
+  bleNotifyText(otaCtrlChr, line.c_str(), line.length());
 }
 
 static void notifyOtaError(const char *msg) {

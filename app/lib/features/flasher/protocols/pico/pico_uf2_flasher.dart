@@ -8,10 +8,26 @@ class PicoBootselDevice {
     this.productName,
   });
 
+  static const int rp2040BootselPid = 0x0003;
+  static const int rp2350BootselPid = 0x000F;
+
   final String chipLabel;
   final int vid;
   final int pid;
   final String? productName;
+
+  /// Returns a localized BOOTSEL chip description that reacts live to ES/EN.
+  String localizedChipLabel({required bool isEn}) {
+    return switch (pid) {
+      rp2040BootselPid => isEn
+          ? 'RP2040 (Pico / Pico W) — RPI-RP2 drive'
+          : 'RP2040 (Pico / Pico W) — unidad RPI-RP2',
+      rp2350BootselPid => isEn
+          ? 'RP2350 (Pico 2 / 2 W) — RP2350 drive'
+          : 'RP2350 (Pico 2 / 2 W) — unidad RP2350',
+      _ => chipLabel,
+    };
+  }
 }
 
 class PicoUf2Result {
@@ -39,10 +55,14 @@ class PicoUf2Flasher {
   static const MethodChannel _channel =
       MethodChannel('com.wdominic.pocketmcu/uf2');
 
-  static Future<PicoBootselDevice?> detectBootselDevice() async {
+  static Future<PicoBootselDevice?> detectBootselDevice({
+    bool isEn = false,
+  }) async {
     try {
-      final res =
-          await _channel.invokeMapMethod<String, dynamic>('detectBootsel');
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'detectBootsel',
+        <String, dynamic>{'isEn': isEn},
+      );
       if (res == null) return null;
       return PicoBootselDevice(
         chipLabel: res['chipLabel'] as String? ?? 'Raspberry Pi Pico',
@@ -58,12 +78,14 @@ class PicoUf2Flasher {
   static Future<PicoUf2Result> writeUf2ToSelectedFolder({
     required String fileName,
     required Uint8List bytes,
+    bool isEn = false,
   }) async {
     final res = await _channel.invokeMapMethod<String, dynamic>(
       'writeUf2ToTree',
       <String, dynamic>{
         'fileName': fileName,
         'bytes': bytes,
+        'isEn': isEn,
       },
     );
     if (res == null || res['cancelled'] == true) {

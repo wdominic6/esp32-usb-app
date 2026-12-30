@@ -10,6 +10,93 @@ import '../flash_progress.dart';
 
 export '../../../../core/transport/ble_ota_link.dart';
 
+/// Incrementally extracts complete JSON objects from fragmented BLE `OTA_CTRL`
+/// notifications (handles `MTU = 23` splits, optional `\n` delimiters, back-to-back
+/// messages, and UTF-8 characters split across packet boundaries).
+class OtaCtrlJsonDecoder {
+  OtaCtrlJsonDecoder({this.maxBufferBytes = 4096});
+
+  final int maxBufferBytes;
+  final List<int> _buffer = [];
+
+  List<Map<String, dynamic>> add(Uint8List chunk) {
+    if (chunk.isNotEmpty) {
+      _buffer.addAll(chunk);
+    }
+
+    final results = <Map<String, dynamic>>[];
+    while (_buffer.isNotEmpty) {
+      final firstBrace = _buffer.indexOf(0x7B); // '{'
+      if (firstBrace == -1) {
+        _buffer.clear();
+        break;
+      }
+      if (firstBrace > 0) {
+        _buffer.removeRange(0, firstBrace);
+      }
+
+      var depth = 0;
+      var inString = false;
+      var escaped = false;
+      int? endIndex;
+
+      for (var i = 0; i < _buffer.length; i++) {
+        final b = _buffer[i];
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (b == 0x5C) {
+            // '\\'
+            escaped = true;
+          } else if (b == 0x22) {
+            // '"'
+            inString = false;
+          }
+          continue;
+        }
+
+        if (b == 0x22) {
+          inString = true;
+        } else if (b == 0x7B) {
+          // '{'
+          depth++;
+        } else if (b == 0x7D) {
+          // '}'
+          depth--;
+          if (depth == 0) {
+            endIndex = i;
+            break;
+          }
+        }
+      }
+
+      if (endIndex == null) {
+        if (_buffer.length > maxBufferBytes) {
+          _buffer.clear();
+        }
+        break;
+      }
+
+      final slice = Uint8List.fromList(_buffer.sublist(0, endIndex + 1));
+      _buffer.removeRange(0, endIndex + 1);
+
+      try {
+        final text = utf8.decode(slice, allowMalformed: true);
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) {
+          results.add(decoded);
+        }
+      } on FormatException {
+        // Ignore malformed JSON objects and continue scanning remaining bytes.
+      }
+    }
+
+    return results;
+  }
+
+  void reset() => _buffer.clear();
+}
+
 class _OtaEvent {
   const _OtaEvent({
     required this.op,
@@ -32,9 +119,12 @@ class _OtaEvent {
 ///    Cada `window` bytes (y al final), espera `{"ota":"ack","written":W}`.
 /// 3. App envía `{"ota":"end"}` -> ESP32 verifica MD5, responde `{"ota":"done"}` y reinicia.
 class BleOtaFlasher {
-  BleOtaFlasher(this.link);
+  BleOtaFlasher(this.link, {this.isEn = false});
 
   final BleOtaLink link;
+  final bool isEn;
+
+  String _t(String es, String en) => isEn ? en : es;
 
   Future<void> flash({
     required Uint8List image,
@@ -42,7 +132,12 @@ class BleOtaFlasher {
     Duration responseTimeout = const Duration(seconds: 15),
   }) async {
     if (image.isEmpty) {
-      throw BleOtaException('El archivo de firmware (.bin) está vacío.');
+      throw BleOtaException(
+        _t(
+          'El archivo de firmware (.bin) está vacío.',
+          'The firmware file (.bin) is empty.',
+        ),
+      );
     }
 
     void emit(double fraction, String stage, [String? log]) {
@@ -51,15 +146,13 @@ class BleOtaFlasher {
       );
     }
 
+    final decoder = OtaCtrlJsonDecoder();
     final events = StreamController<_OtaEvent>();
     var streamClosed = false;
     final sub = link.ctrlNotifications.listen(
       (bytes) {
-        final text = utf8.decode(bytes, allowMalformed: true).trim();
-        if (text.isEmpty) return;
-        try {
-          final decoded = jsonDecode(text);
-          if (decoded is Map<String, dynamic> && decoded['ota'] is String) {
+        for (final decoded in decoder.add(bytes)) {
+          if (decoded['ota'] is String) {
             events.add(
               _OtaEvent(
                 op: decoded['ota'] as String,
@@ -69,8 +162,6 @@ class BleOtaFlasher {
               ),
             );
           }
-        } on FormatException {
-          // Ignorar notificaciones no JSON.
         }
       },
       onDone: () {
@@ -91,21 +182,43 @@ class BleOtaFlasher {
         final hasNext = await iterator.moveNext().timeout(responseTimeout);
         if (!hasNext) {
           if (allowClosed) return null;
-          throw BleOtaException('Se perdió la conexión BLE durante la OTA.');
+          throw BleOtaException(
+            _t(
+              'Se perdió la conexión BLE durante la OTA.',
+              'BLE connection lost during OTA.',
+            ),
+          );
         }
         return iterator.current;
       } on TimeoutException {
         throw BleOtaException(
-          'Tiempo agotado esperando confirmación OTA del ESP32.',
+          _t(
+            'Tiempo agotado esperando confirmación OTA del ESP32.',
+            'Timed out waiting for OTA acknowledgment from ESP32.',
+          ),
         );
       }
     }
 
     try {
-      emit(0.02, 'Calculando MD5…', 'Calculando MD5 de ${image.length} bytes…');
+      emit(
+        0.02,
+        _t('Calculando MD5…', 'Calculating MD5…'),
+        _t(
+          'Calculando MD5 de ${image.length} bytes…',
+          'Calculating MD5 for ${image.length} bytes…',
+        ),
+      );
       final expectedMd5 = md5.convert(image).toString().toLowerCase();
 
-      emit(0.05, 'Iniciando sesión OTA…', 'Enviando solicitud begin (MD5: $expectedMd5)…');
+      emit(
+        0.05,
+        _t('Iniciando sesión OTA…', 'Starting OTA session…'),
+        _t(
+          'Enviando solicitud begin (MD5: $expectedMd5)…',
+          'Sending begin request (MD5: $expectedMd5)…',
+        ),
+      );
       final beginJson = jsonEncode({
         'ota': 'begin',
         'size': image.length,
@@ -116,13 +229,28 @@ class BleOtaFlasher {
 
       final ready = await nextEvent();
       if (ready == null) {
-        throw BleOtaException('El ESP32 cerró la conexión antes de iniciar OTA.');
+        throw BleOtaException(
+          _t(
+            'El ESP32 cerró la conexión antes de iniciar OTA.',
+            'ESP32 closed the connection before starting OTA.',
+          ),
+        );
       }
       if (ready.op == 'err') {
-        throw BleOtaException('El ESP32 rechazó la OTA: ${ready.msg ?? "error"}');
+        throw BleOtaException(
+          _t(
+            'El ESP32 rechazó la OTA: ${ready.msg ?? "error"}',
+            'ESP32 rejected OTA: ${ready.msg ?? "error"}',
+          ),
+        );
       }
       if (ready.op != 'ready') {
-        throw BleOtaException('Respuesta OTA inesperada: ${ready.op}');
+        throw BleOtaException(
+          _t(
+            'Respuesta OTA inesperada: ${ready.op}',
+            'Unexpected OTA response: ${ready.op}',
+          ),
+        );
       }
 
       final window = (ready.window != null && ready.window! > 0)
@@ -131,8 +259,11 @@ class BleOtaFlasher {
       final chunkSize = min(max(link.mtu - 3, 20), 240);
       emit(
         0.08,
-        'Enviando firmware por BLE…',
-        'Listo. Ventana ACK: $window B, bloque BLE: $chunkSize B (MTU ${link.mtu}).',
+        _t('Enviando firmware por BLE…', 'Sending firmware via BLE…'),
+        _t(
+          'Listo. Ventana ACK: $window B, bloque BLE: $chunkSize B (MTU ${link.mtu}).',
+          'Ready. ACK window: $window B, BLE chunk: $chunkSize B (MTU ${link.mtu}).',
+        ),
       );
 
       var sent = 0;
@@ -148,18 +279,38 @@ class BleOtaFlasher {
         final pct = 0.08 + 0.82 * (sent / image.length);
         if (sent >= nextAckAt || sent == image.length) {
           final logLine = (sent - lastLogAt >= 16384 || sent == image.length)
-              ? 'Confirmando ${(sent / 1024).toStringAsFixed(1)} / ${(image.length / 1024).toStringAsFixed(1)} KB…'
+              ? _t(
+                  'Confirmando ${(sent / 1024).toStringAsFixed(1)} / ${(image.length / 1024).toStringAsFixed(1)} KB…',
+                  'Confirming ${(sent / 1024).toStringAsFixed(1)} / ${(image.length / 1024).toStringAsFixed(1)} KB…',
+                )
               : null;
           if (logLine != null) lastLogAt = sent;
-          emit(pct, 'Enviando ${(100 * sent / image.length).round()}%…', logLine);
+          emit(
+            pct,
+            _t(
+              'Enviando ${(100 * sent / image.length).round()}%…',
+              'Sending ${(100 * sent / image.length).round()}%…',
+            ),
+            logLine,
+          );
 
           while (true) {
             final evt = await nextEvent();
             if (evt == null) {
-              throw BleOtaException('Conexión BLE perdida durante transferencia.');
+              throw BleOtaException(
+                _t(
+                  'Conexión BLE perdida durante transferencia.',
+                  'BLE connection lost during transfer.',
+                ),
+              );
             }
             if (evt.op == 'err') {
-              throw BleOtaException('Error OTA en ESP32: ${evt.msg ?? "desconocido"}');
+              throw BleOtaException(
+                _t(
+                  'Error OTA en ESP32: ${evt.msg ?? "desconocido"}',
+                  'ESP32 OTA error: ${evt.msg ?? "unknown"}',
+                ),
+              );
             }
             if (evt.op == 'ack' && (evt.written ?? 0) >= nextAckAt) {
               break;
@@ -167,11 +318,21 @@ class BleOtaFlasher {
           }
           nextAckAt = min(nextAckAt + window, image.length);
         } else {
-          emit(pct, 'Enviando ${(100 * sent / image.length).round()}%…');
+          emit(
+            pct,
+            _t(
+              'Enviando ${(100 * sent / image.length).round()}%…',
+              'Sending ${(100 * sent / image.length).round()}%…',
+            ),
+          );
         }
       }
 
-      emit(0.93, 'Verificando MD5 en ESP32…', 'Enviando comando end…');
+      emit(
+        0.93,
+        _t('Verificando MD5 en ESP32…', 'Verifying MD5 on ESP32…'),
+        _t('Enviando comando end…', 'Sending end command…'),
+      );
       final endJson = jsonEncode({'ota': 'end'});
       await link.writeCtrl(Uint8List.fromList(utf8.encode(endJson)));
 
@@ -184,20 +345,34 @@ class BleOtaFlasher {
           finished = true;
           emit(
             1.0,
-            'OTA enviada (ESP32 reiniciando)',
-            'Conexión cerrada tras finalizar; verifica la nueva versión al reconectar.',
+            _t(
+              'OTA enviada (ESP32 reiniciando)',
+              'OTA sent (ESP32 rebooting)',
+            ),
+            _t(
+              'Conexión cerrada tras finalizar; verifica la nueva versión al reconectar.',
+              'Connection closed after finishing; verify the new version after reconnecting.',
+            ),
           );
           return;
         }
         if (evt.op == 'err') {
-          throw BleOtaException('Verificación OTA falló: ${evt.msg ?? "MD5/espacio"}');
+          throw BleOtaException(
+            _t(
+              'Verificación OTA falló: ${evt.msg ?? "MD5/espacio"}',
+              'OTA verification failed: ${evt.msg ?? "MD5/space"}',
+            ),
+          );
         }
         if (evt.op == 'done') {
           finished = true;
           emit(
             1.0,
-            '¡OTA completada!',
-            'MD5 verificado correctamente. El ESP32 está reiniciando…',
+            _t('¡OTA completada!', 'OTA completed!'),
+            _t(
+              'MD5 verificado correctamente. El ESP32 está reiniciando…',
+              'MD5 verified successfully. ESP32 is rebooting…',
+            ),
           );
           return;
         }
