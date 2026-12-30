@@ -1,0 +1,46 @@
+# PocketMCU — App Android (Flutter)
+
+App Flutter (`name: pocketmcu`, Android `applicationId: com.wdominic.pocketmcu`) para conectar, monitorear, controlar, graficar y flashear **ESP32**, **Raspberry Pi Pico (RP2040 / Pico W / Pico 2 / Pico 2 W)** y **Arduino Uno/Nano** por **USB OTG** y **BLE**.
+
+## Arquitectura (`lib/`)
+
+Estructura **Feature-First + Core** con **Riverpod** y separación estricta de estado (sin rebuilds globales durante telemetría a 5 Hz):
+
+```text
+lib/
+├── main.dart                         # Punto de entrada (PocketMcuApp)
+├── app/
+│   └── app_shell.dart                # AppBar (logo, ES/EN, tema, estado), banner y NavigationBar
+├── core/
+│   ├── models/                       # BoardType, protocolo JSON (DeviceMessage, Commands, LineSplitter)
+│   ├── transport/                    # SerialTransport, BleOtaLink, UsbSerialService, BleUuids, BleService
+│   ├── theme/                        # LabTheme (Hardware Lab oscuro/claro)
+│   ├── l10n/                         # AppStrings (ES/EN sin dependencias extra)
+│   └── widgets/                      # Componentes reutilizables (LabCard, LabStatusPill, etc.)
+└── features/
+    ├── connection/                   # ConnectionController + modal USB OTG / BLE
+    ├── terminal/                     # TerminalController + TerminalPage (autoscroll, HEX)
+    ├── control/                      # DeviceControlController + ControlPage + ActuatorTile
+    ├── charts/                       # ChartsController + ChartsPage (fl_chart)
+    └── flasher/
+        ├── protocols/                # FlashProgress + esp32/, pico/, arduino/
+        ├── state/                    # FlasherController (selección de archivos + 4 flasheadores)
+        └── presentation/             # FlasherPage + secciones por placa
+```
+
+## Convención importante (Flutter 3.50)
+
+En este entorno se importa **`package:material_ui/material_ui.dart`** en lugar de `package:flutter/material.dart`. Además, `material_ui` ya re-exporta `FontFeature`, por lo que no hace falta importar `dart:ui`.
+
+## Comandos de desarrollo
+
+Ejecuta desde la carpeta `app/`:
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release --split-per-abi
+```
+
+Los APKs resultantes se generan en `build/app/outputs/flutter-apk/` (`app-arm64-v8a-release.apk` y `app-armeabi-v7a-release.apk`) y no se versionan en git; al publicar un Release, GitHub Actions los compila y adjunta automáticamente.

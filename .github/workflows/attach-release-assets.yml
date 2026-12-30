@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to attach assets to (e.g. v1.3.1)'
+        description: 'Release tag to attach assets to (e.g. v1.6.0)'
         required: true
         type: string
 
@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  upload-assets:
+  build-and-upload:
     runs-on: ubuntu-latest
     steps:
       - name: Determine tag
@@ -31,10 +31,38 @@ jobs:
         with:
           ref: ${{ steps.meta.outputs.tag }}
 
-      - name: Upload release assets
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies, analyze, and test
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build split release APKs
+        working-directory: app
+        run: flutter build apk --release --split-per-abi
+
+      - name: Stage and upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          cp pico_micropython/main.py /tmp/pico_micropython_main.py
-          gh release upload "$TAG" releases/* /tmp/pico_micropython_main.py --clobber
+          rm -rf /tmp/release-assets
+          mkdir -p /tmp/release-assets
+          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /tmp/release-assets/pocketmcu-arm64.apk
+          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk /tmp/release-assets/pocketmcu-armeabi-v7a.apk
+          cp releases/firmware/* /tmp/release-assets/
+          cp firmware/pico_micropython/main.py /tmp/release-assets/pico_micropython_main.py
+          gh release upload "$TAG" /tmp/release-assets/* --clobber
