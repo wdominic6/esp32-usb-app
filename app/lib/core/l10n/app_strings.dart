@@ -2,8 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/flasher/protocols/arduino/stk500_flasher.dart';
-import '../../features/flasher/protocols/esp32/esp_flasher.dart';
+import '../models/flash_options.dart';
 import '../platform/app_platform_service.dart';
 
 enum AppLanguage {
@@ -112,6 +111,10 @@ class AppStrings {
   // Terminal
   String get autoscroll => 'Autoscroll';
   String get hex => 'HEX';
+  String get copyLogTooltip => isEn ? 'Copy log' : 'Copiar registro';
+  String get logCopied => isEn
+      ? 'Serial log copied to clipboard.'
+      : 'Registro serial copiado al portapapeles.';
   String get clearTerminalTooltip =>
       isEn ? 'Clear terminal' : 'Limpiar terminal';
   String get noMessagesTitle =>
@@ -158,6 +161,10 @@ class AppStrings {
   String get waitingTelemetrySubtitle => isEn
       ? 'The board should send JSON lines with numeric fields like:'
       : 'La placa debe enviar líneas JSON con campos numéricos como:';
+  String get copyCsvTooltip => isEn ? 'Copy CSV' : 'Copiar CSV';
+  String get csvCopied => isEn
+      ? 'Telemetry CSV copied to clipboard.'
+      : 'Telemetría CSV copiada al portapapeles.';
   String get clearChartsTooltip => isEn ? 'Clear charts' : 'Limpiar gráficas';
   String get metricMin => isEn ? 'Min' : 'Mín';
   String get metricMax => isEn ? 'Max' : 'Máx';

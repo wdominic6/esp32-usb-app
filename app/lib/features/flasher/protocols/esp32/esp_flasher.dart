@@ -8,20 +8,9 @@ import '../../../../core/transport/serial_transport.dart';
 import '../flash_progress.dart';
 import 'esp_rom_loader.dart';
 
+export '../../../../core/models/flash_options.dart' show FlashMode;
 export '../flash_progress.dart';
 export 'esp_chip.dart';
-
-enum FlashMode {
-  /// Solo el binario de la aplicación (`firmware.bin` en `0x10000`).
-  appOnly('Solo app (0x10000)', 0x10000),
-
-  /// Imagen completa combinada (`firmware_merged.bin` en `0x0`).
-  fullImage('Imagen completa (0x0)', 0x0);
-
-  const FlashMode(this.label, this.offset);
-  final String label;
-  final int offset;
-}
 
 /// Orquesta el flasheo completo de un `.bin` en la familia ESP32
 /// (`ESP32`, `S2`, `S3`, `C3`, `C6`, `C2`, `H2`) usando el bootloader ROM

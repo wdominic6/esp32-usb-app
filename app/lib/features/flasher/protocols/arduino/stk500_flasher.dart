@@ -3,41 +3,12 @@ import 'dart:collection';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../../../../core/models/flash_options.dart'
+    show ArduinoFlashProfile;
 import '../../../../core/transport/serial_transport.dart';
 import '../flash_progress.dart';
 
-enum ArduinoFlashProfile {
-  unoOrNanoNew(
-    'Uno / Nano nuevo (115200)',
-    'Uno / New Nano (115200)',
-    baud: 115200,
-    pageSize: 128,
-    maxFlashBytes: 32256,
-  ),
-  nanoOld(
-    'Nano antiguo (57600)',
-    'Old Nano (57600)',
-    baud: 57600,
-    pageSize: 128,
-    maxFlashBytes: 30720,
-  );
-
-  const ArduinoFlashProfile(
-    this.label,
-    this.labelEn, {
-    required this.baud,
-    required this.pageSize,
-    required this.maxFlashBytes,
-  });
-
-  final String label;
-  final String labelEn;
-  final int baud;
-  final int pageSize;
-  final int maxFlashBytes;
-
-  String localizedLabel({required bool isEn}) => isEn ? labelEn : label;
-}
+export '../../../../core/models/flash_options.dart' show ArduinoFlashProfile;
 
 class Stk500Exception implements Exception {
   Stk500Exception(this.message);

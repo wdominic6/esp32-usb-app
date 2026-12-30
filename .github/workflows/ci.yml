@@ -34,6 +34,13 @@ jobs:
             exit 1
           fi
 
+      - name: Verify core layer does not import features
+        run: |
+          if grep -rn "features/" lib/core; then
+            echo "ERROR: lib/core must not depend on lib/features"
+            exit 1
+          fi
+
       - name: Install dependencies
         run: flutter pub get
 

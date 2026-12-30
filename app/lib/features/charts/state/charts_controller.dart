@@ -17,6 +17,42 @@ class ChartsState {
 
   final Map<String, List<ChartPoint>> series;
   final int sampleCounter;
+
+  /// Exporta las series visibles como CSV (`sample,<serie1>,<serie2>,...`).
+  String toCsv({Set<String> hidden = const {}}) {
+    final cols = series.keys.where((k) => !hidden.contains(k)).toList();
+    if (cols.isEmpty) return '';
+    final allX = <int>{};
+    final byCol = <String, Map<int, double>>{};
+    for (final col in cols) {
+      final map = <int, double>{};
+      for (final pt in series[col] ?? const <ChartPoint>[]) {
+        final x = pt.x.round();
+        map[x] = pt.y;
+        allX.add(x);
+      }
+      byCol[col] = map;
+    }
+    final sortedX = allX.toList()..sort();
+    final buf = StringBuffer();
+    buf.write('sample');
+    for (final col in cols) {
+      final safe = col.contains(',') || col.contains('"')
+          ? '"${col.replaceAll('"', '""')}"'
+          : col;
+      buf.write(',$safe');
+    }
+    for (final x in sortedX) {
+      buf.writeln();
+      buf.write(x);
+      for (final col in cols) {
+        final val = byCol[col]![x];
+        buf.write(',');
+        if (val != null) buf.write(val);
+      }
+    }
+    return buf.toString();
+  }
 }
 
 class ChartsController extends Notifier<ChartsState> {

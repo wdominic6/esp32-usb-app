@@ -1,27 +1,28 @@
 # PocketMCU — App Android (Flutter)
 
-App Flutter (`name: pocketmcu`, Android `applicationId: com.wdominic.pocketmcu`) para conectar, monitorear, controlar, graficar y flashear **ESP32**, **Raspberry Pi Pico (RP2040 / Pico W / Pico 2 / Pico 2 W)** y **Arduino Uno/Nano** por **USB OTG** y **BLE**.
+App Flutter (`name: pocketmcu`, Android `applicationId: com.wdominic.pocketmcu`) para conectar, monitorear, controlar, graficar y flashear **ESP32 / S2 / S3 / C3 / C6 / C2 / H2**, **Raspberry Pi Pico (RP2040 / Pico W / Pico 2 / Pico 2 W)** y **Arduino Uno/Nano** por **USB OTG** y **BLE**.
 
 ## Arquitectura (`lib/`)
 
-Estructura **Feature-First + Core** con **Riverpod** y separación estricta de estado (sin rebuilds globales durante telemetría a 5 Hz):
+Estructura **Feature-First + Core** con **Riverpod** y separación estricta de estado (DAG acíclico: `core/` no importa `features/`, verificado en CI):
 
 ```text
 lib/
-├── main.dart                         # Punto de entrada (PocketMcuApp)
+├── main.dart                         # Punto de entrada (PocketMcuApp) e hidratación de preferencias
 ├── app/
 │   └── app_shell.dart                # AppBar (logo, ES/EN, tema, estado), banner y NavigationBar
 ├── core/
-│   ├── models/                       # BoardType, protocolo JSON (DeviceMessage, Commands, LineSplitter)
+│   ├── models/                       # BoardType, FlashMode, ArduinoFlashProfile, protocolo JSON
+│   ├── platform/                     # AppPlatformService (SharedPreferences + FLAG_KEEP_SCREEN_ON)
 │   ├── transport/                    # SerialTransport, BleOtaLink, UsbSerialService, BleUuids, BleService
-│   ├── theme/                        # LabTheme (Hardware Lab oscuro/claro)
-│   ├── l10n/                         # AppStrings (ES/EN sin dependencias extra)
+│   ├── theme/                        # LabTheme (Hardware Lab oscuro/claro persistido)
+│   ├── l10n/                         # AppStrings (ES/EN persistido, cero dependencias extra)
 │   └── widgets/                      # Componentes reutilizables (LabCard, LabStatusPill, etc.)
 └── features/
     ├── connection/                   # ConnectionController + modal USB OTG / BLE
-    ├── terminal/                     # TerminalController + TerminalPage (autoscroll, HEX)
+    ├── terminal/                     # TerminalController + TerminalPage (autoscroll, HEX, copiar log)
     ├── control/                      # DeviceControlController + ControlPage + ActuatorTile
-    ├── charts/                       # ChartsController + ChartsPage (fl_chart)
+    ├── charts/                       # ChartsController + ChartsPage (fl_chart, copiar CSV)
     └── flasher/
         ├── protocols/                # FlashProgress + esp32/, pico/, arduino/
         ├── state/                    # FlasherController (selección de archivos + 4 flasheadores)

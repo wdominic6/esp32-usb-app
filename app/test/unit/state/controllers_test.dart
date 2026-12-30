@@ -31,6 +31,31 @@ void main() {
       notifier.clear();
       expect(container.read(terminalProvider), isEmpty);
     });
+
+    test('formatTerminalLog formats entries in text and HEX mode', () {
+      final t = DateTime(2026, 12, 30, 9, 5, 3);
+      final entries = [
+        TerminalEntry(time: t, direction: LogDirection.tx, text: 'AB'),
+        TerminalEntry(time: t, direction: LogDirection.rx, text: 'ok'),
+        TerminalEntry(time: t, direction: LogDirection.sys, text: 'SYNC OK'),
+        TerminalEntry(time: t, direction: LogDirection.err, text: 'E!'),
+      ];
+
+      expect(
+        formatTerminalLog(entries),
+        '[09:05:03] [TX] AB\n'
+        '[09:05:03] [RX] ok\n'
+        '[09:05:03] [SYS] SYNC OK\n'
+        '[09:05:03] [ERR] E!',
+      );
+      expect(
+        formatTerminalLog(entries, hexMode: true),
+        '[09:05:03] [TX] 41 42\n'
+        '[09:05:03] [RX] 6f 6b\n'
+        '[09:05:03] [SYS] SYNC OK\n'
+        '[09:05:03] [ERR] 45 21',
+      );
+    });
   });
 
   group('ChartsController', () {
@@ -56,6 +81,28 @@ void main() {
       final cleared = container.read(chartsProvider);
       expect(cleared.series, isEmpty);
       expect(cleared.sampleCounter, 0);
+    });
+
+    test('ChartsState.toCsv exports visible series including sparse rows', () {
+      expect(const ChartsState().toCsv(), isEmpty);
+
+      const state = ChartsState(
+        series: {
+          'temp': [ChartPoint(1, 24.5), ChartPoint(3, 25.0)],
+          'adc': [ChartPoint(1, 1800), ChartPoint(2, 1810)],
+          'hum': [ChartPoint(1, 55.0)],
+        },
+        sampleCounter: 3,
+      );
+
+      expect(
+        state.toCsv(hidden: {'hum'}),
+        'sample,temp,adc\n'
+        '1,24.5,1800.0\n'
+        '2,,1810.0\n'
+        '3,25.0,',
+      );
+      expect(state.toCsv(hidden: {'temp', 'adc', 'hum'}), isEmpty);
     });
   });
 

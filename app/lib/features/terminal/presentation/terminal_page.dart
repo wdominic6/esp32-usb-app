@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -43,6 +44,21 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
     _inputController.clear();
   }
 
+  Future<void> _copyLog(List<TerminalEntry> entries, AppStrings s) async {
+    final formatted = formatTerminalLog(entries, hexMode: _hexMode);
+    await Clipboard.setData(ClipboardData(text: formatted));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(s.logCopied),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final entries = ref.watch(terminalProvider);
@@ -85,6 +101,26 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
               ),
               const Spacer(),
               LabPinBadge(label: '${entries.length} msg'),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: s.copyLogTooltip,
+                style: IconButton.styleFrom(
+                  backgroundColor: lab.surfaceElevated,
+                  minimumSize: const Size(34, 34),
+                  maximumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero,
+                  side: BorderSide(color: lab.borderSubtle, width: 1),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                icon: Icon(
+                  Icons.copy_all_outlined,
+                  size: 18,
+                  color: entries.isEmpty ? lab.textMuted : lab.textSecondary,
+                ),
+                onPressed: entries.isEmpty ? null : () => _copyLog(entries, s),
+              ),
               const SizedBox(width: 6),
               IconButton(
                 tooltip: s.clearTerminalTooltip,

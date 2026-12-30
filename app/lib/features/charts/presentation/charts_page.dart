@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +19,22 @@ class ChartsPage extends ConsumerStatefulWidget {
 
 class _ChartsPageState extends ConsumerState<ChartsPage> {
   final Set<String> _hidden = {};
+
+  Future<void> _copyCsv(ChartsState chartsState, AppStrings s) async {
+    final csv = chartsState.toCsv(hidden: _hidden);
+    if (csv.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: csv));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(s.csvCopied),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -138,6 +155,30 @@ class _ChartsPageState extends ConsumerState<ChartsPage> {
                   ),
                 ),
               ),
+              IconButton(
+                tooltip: s.copyCsvTooltip,
+                style: IconButton.styleFrom(
+                  backgroundColor: lab.surfaceElevated,
+                  minimumSize: const Size(34, 34),
+                  maximumSize: const Size(34, 34),
+                  padding: EdgeInsets.zero,
+                  side: BorderSide(color: lab.borderSubtle, width: 1),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                icon: Icon(
+                  Icons.copy_outlined,
+                  size: 18,
+                  color: chartsState.series.keys.every(_hidden.contains)
+                      ? lab.textMuted
+                      : lab.textSecondary,
+                ),
+                onPressed: chartsState.series.keys.every(_hidden.contains)
+                    ? null
+                    : () => _copyCsv(chartsState, s),
+              ),
+              const SizedBox(width: 6),
               IconButton(
                 tooltip: s.clearChartsTooltip,
                 style: IconButton.styleFrom(

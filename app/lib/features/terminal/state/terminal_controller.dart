@@ -46,3 +46,28 @@ String toHexView(String text) {
   final bytes = utf8.encode(text);
   return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
 }
+
+/// Formatea las entradas de la terminal como texto plano listo para copiar.
+String formatTerminalLog(
+  List<TerminalEntry> entries, {
+  bool hexMode = false,
+}) {
+  final buf = StringBuffer();
+  for (var i = 0; i < entries.length; i++) {
+    final e = entries[i];
+    final t = e.time;
+    final ts =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
+    final tag = switch (e.direction) {
+      LogDirection.rx => 'RX',
+      LogDirection.tx => 'TX',
+      LogDirection.sys => 'SYS',
+      LogDirection.err => 'ERR',
+    };
+    final body =
+        hexMode && e.direction != LogDirection.sys ? toHexView(e.text) : e.text;
+    if (i > 0) buf.writeln();
+    buf.write('[$ts] [$tag] $body');
+  }
+  return buf.toString();
+}
